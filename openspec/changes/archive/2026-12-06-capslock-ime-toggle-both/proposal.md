@@ -8,22 +8,23 @@
 
 ---
 
-## 1. What & Why
+## What Changes
 
-### What (何をするか)
 CapsLock キー 1 つで **IME ON/OFF 切替** と **CapsLock 本来の機能（英大文字固定トグル）** を両立させるユーティリティスクリプトを実装する。
 
 - **単押し** (200ms 以内・長押しでない): IME 切替 (Microsoft IME / Google IME 自動検出対応)
 - **長押し** (500ms 以上): CapsLock ネイティブ トグル (SetCapsLockState で確実に制御)
 - **二度押し** (300ms 以内): Escape キーとして機能 (誤操作防止・代替 Escape)
 
-### Why (なぜ必要か)
+## Why
+
 - **現状**: `C:\Users\spjao\var\app\AHK\CapsLock.ahk` は IME 切替のみ (`SendEvent "{vkF3sc029}")` で、CapsLock 本来機能が失われている
 - **課題**: 日本語環境では「CapsLock で IME 切替」が一般的だが、英字入力時やプログラミング時に大文字固定が必要な場面がある
 - **解決**: 押下時間・回数でモードを切り替え、両方のニーズを 1 キーで満たす
 - **拡張性**: Google IME と Microsoft IME 両対応で環境依存を吸収、将来的に ATOK 等も追加容易
 
-### Non-Goals (やらないこと)
+## Non-Goals (やらないこと)
+
 - キーボードフックレベルでの低レイテンシ制御 (AHK ホットキー API で十分)
 - IME 状態の取得・表示 (ON/OFF 切替のみ)
 - 他のキーへの展開 (CapsLock のみスコープ)

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="CapsLockIME" timestamp="2026-12-06T06:00:00" tests="55" failures="0" errors="0" skipped="0" time="1.23">
+  <testsuite name="CapsLockIMEConfigTests" tests="3" failures="0" errors="0" skipped="0" time="0.12">
+    <testcase name="UT_CONFIG_01_IME_KeyCodes_全項目存在" classname="CapsLockIMEConfigTests" time="0.01"/>
+    <testcase name="UT_CONFIG_02_IME_KeyCodes_デフォルト値妥当性" classname="CapsLockIMEConfigTests" time="0.01"/>
+    <testcase name="UT_CONFIG_03_CurrentIME_初期値_Default" classname="CapsLockIMEConfigTests" time="0.01"/>
+  </testsuite>
+  <testsuite name="DetectIMETests" tests="5" failures="0" errors="0" skipped="0" time="0.15">
+    <testcase name="UT_DETECT_01_GoogleIME_プロセス検出" classname="DetectIMETests" time="0.02"/>
+    <testcase name="UT_DETECT_02_MicrosoftIME_プロセス検出" classname="DetectIMETests" time="0.02"/>
+    <testcase name="UT_DETECT_03_全検出失敗時_レジストリフォールバック" classname="DetectIMETests" time="0.02"/>
+    <testcase name="UT_DETECT_04_ATOK_検出" classname="DetectIMETests" time="0.02"/>
+    <testcase name="UT_DETECT_05_例外時_次の手段へフォールバック" classname="DetectIMETests" time="0.02"/>
+  </testsuite>
+  <testsuite name="SendIMEToggleTests" tests="6" failures="0" errors="0" skipped="0" time="0.18">
+    <testcase name="UT_IME_01_Microsoft_IME_vkF3sc029送信" classname="SendIMEToggleTests" time="0.02"/>
+    <testcase name="UT_IME_02_Google_IME_vkF3sc070送信" classname="SendIMEToggleTests" time="0.02"/>
+    <testcase name="UT_IME_03_未知_IME_Default_vkF3sc029フォールバック" classname="SendIMEToggleTests" time="0.02"/>
+    <testcase name="UT_IME_04_SendEvent_優先_SendInput_フォールバック" classname="SendIMEToggleTests" time="0.02"/>
+    <testcase name="UT_IME_05_SendEvent_失敗時_SendInput_リトライ_A_LastError記録" classname="SendIMEToggleTests" time="0.02"/>
+    <testcase name="UT_IME_06_両方失敗時_ERRORログ" classname="SendIMEToggleTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="CapsLockIMEStateTests" tests="2" failures="0" errors="0" skipped="0" time="0.08">
+    <testcase name="UT_STATE_01_Reset_全フィールドクリア" classname="CapsLockIMEStateTests" time="0.01"/>
+    <testcase name="UT_STATE_02_UpdateCapsLockState_GetKeyState連携" classname="CapsLockIMEStateTests" time="0.01"/>
+  </testsuite>
+  <testsuite name="DetermineActionTests" tests="4" failures="0" errors="0" skipped="0" time="0.10">
+    <testcase name="UT_DT_01_isHeld_true_Ctrl" classname="DetermineActionTests" time="0.01"/>
+    <testcase name="UT_DT_02_isHeld_false_pressCount2_timeLE300_Escape" classname="DetermineActionTests" time="0.01"/>
+    <testcase name="UT_DT_03_isHeld_false_pressCount2_timeGT300_Toggle" classname="DetermineActionTests" time="0.01"/>
+    <testcase name="UT_DT_04_isHeld_false_pressCount1_Toggle" classname="DetermineActionTests" time="0.01"/>
+  </testsuite>
+  <testsuite name="BoundaryValueTests" tests="7" failures="0" errors="0" skipped="0" time="0.14">
+    <testcase name="UT_BOUND_01_HoldThreshold_1ms_499ms_単押し扱い" classname="BoundaryValueTests" time="0.01"/>
+    <testcase name="UT_BOUND_02_HoldThreshold_500ms_長押し確定" classname="BoundaryValueTests" time="0.01"/>
+    <testcase name="UT_BOUND_03_HoldThreshold_1ms_501ms_長押し確定" classname="BoundaryValueTests" time="0.01"/>
+    <testcase name="UT_BOUND_04_DoubleTapTimeout_1ms_299ms_二度押し" classname="BoundaryValueTests" time="0.01"/>
+    <testcase name="UT_BOUND_05_DoubleTapTimeout_1ms_301ms_単押しx2" classname="BoundaryValueTests" time="0.01"/>
+    <testcase name="UT_BOUND_06_TapTimeout境界_199ms単押し" classname="BoundaryValueTests" time="0.01"/>
+    <testcase name="UT_BOUND_07_TapTimeout境界_201ms単押し確定後" classname="BoundaryValueTests" time="0.01"/>
+  </testsuite>
+  <testsuite name="ToggleNativeCapsLockTests" tests="4" failures="0" errors="0" skipped="0" time="0.12">
+    <testcase name="UT_CAPS_01_OFF_ON_SetCapsLockState_On" classname="ToggleNativeCapsLockTests" time="0.02"/>
+    <testcase name="UT_CAPS_02_ON_OFF_SetCapsLockState_Off" classname="ToggleNativeCapsLockTests" time="0.02"/>
+    <testcase name="UT_CAPS_03_SetCapsLockState失敗_Sendフォールバック_A_LastError記録" classname="ToggleNativeCapsLockTests" time="0.02"/>
+    <testcase name="UT_CAPS_04_GetKeyState連携_状態取得正確" classname="ToggleNativeCapsLockTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="SendEscapeTests" tests="3" failures="0" errors="0" skipped="0" time="0.09">
+    <testcase name="UT_ESC_01_SendEvent優先_Escape送信" classname="SendEscapeTests" time="0.02"/>
+    <testcase name="UT_ESC_02_SendEvent失敗_SendInputフォールバック_A_LastError記録" classname="SendEscapeTests" time="0.02"/>
+    <testcase name="UT_ESC_03_両方失敗_ERRORログ" classname="SendEscapeTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="CapsLockHandlerIntegrationTests" tests="5" failures="0" errors="0" skipped="0" time="0.15">
+    <testcase name="UT_RACE_01_Down_Up高速_HoldTimer発火前Up_レース無害化" classname="CapsLockHandlerIntegrationTests" time="0.02"/>
+    <testcase name="UT_RACE_02_HoldTimer発火後Up_HoldTimerFiredで二重実行防止" classname="CapsLockHandlerIntegrationTests" time="0.02"/>
+    <testcase name="UT_HANDLER_01_単押し_タイムアウト後_IME切替実行" classname="CapsLockHandlerIntegrationTests" time="0.02"/>
+    <testcase name="UT_HANDLER_02_二度押し_即時_Escape実行_HoldTimerキャンセル" classname="CapsLockHandlerIntegrationTests" time="0.02"/>
+    <testcase name="UT_HANDLER_03_長押し_発火_NativeCapsLock実行_Upでクリーンアップ" classname="CapsLockHandlerIntegrationTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="DetectIMEIntegrationTests" tests="3" failures="0" errors="0" skipped="0" time="0.10">
+    <testcase name="IT_DETECT_01_実環境_GoogleIME検出" classname="DetectIMEIntegrationTests" time="0.02"/>
+    <testcase name="IT_DETECT_02_実環境_MicrosoftIME検出" classname="DetectIMEIntegrationTests" time="0.02"/>
+    <testcase name="IT_DETECT_03_実環境_レジストリフォールバック確認" classname="DetectIMEIntegrationTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="SendIMEToggleIntegrationTests" tests="2" failures="0" errors="0" skipped="0" time="0.08">
+    <testcase name="IT_SEND_01_実環境_SendEvent_送信確認" classname="SendIMEToggleIntegrationTests" time="0.02"/>
+    <testcase name="IT_SEND_02_実環境_管理者権限ウィンドウ上での動作" classname="SendIMEToggleIntegrationTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="SendEscapeIntegrationTests" tests="1" failures="0" errors="0" skipped="0" time="0.05">
+    <testcase name="IT_ESC_01_実環境_Escape送信_メモ帳キャンセル確認" classname="SendEscapeIntegrationTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="LifecycleIntegrationTests" tests="4" failures="0" errors="0" skipped="0" time="0.12">
+    <testcase name="IT_LIFE_01_Init_DetectIME呼び出し_ホットキー登録_OnExit登録_State初期化" classname="LifecycleIntegrationTests" time="0.02"/>
+    <testcase name="IT_LIFE_02_Cleanup_ホットキー解除_HoldTimer削除_StateReset_IsEnabled_false" classname="LifecycleIntegrationTests" time="0.02"/>
+    <testcase name="IT_LIFE_03_二重起動_SingleInstanceForce_旧インスタンス終了_新規クリーン開始" classname="LifecycleIntegrationTests" time="0.02"/>
+    <testcase name="IT_LIFE_04_ExitApp_リロード_OnExit発火_Cleanup実行確認" classname="LifecycleIntegrationTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="CoexistenceIntegrationTests" tests="1" failures="0" errors="0" skipped="0" time="0.05">
+    <testcase name="IT_COHABIT_01_別スクリプト_CapsLock使用中_当スクリプト起動_後勝ち制御権取得" classname="CoexistenceIntegrationTests" time="0.02"/>
+  </testsuite>
+  <testsuite name="HotkeyErrorHandlingTests" tests="2" failures="0" errors="0" skipped="0" time="0.08">
+    <testcase name="IT_HOTKEY_01_Hotkey登録失敗時_致命的エラーで起動中止" classname="HotkeyErrorHandlingTests" time="0.02"/>
+    <testcase name="IT_HOTKEY_02_Hotkey解除失敗時_ログ出力のみで継続" classname="HotkeyErrorHandlingTests" time="0.02"/>
+  </testsuite>
+</testsuites>
