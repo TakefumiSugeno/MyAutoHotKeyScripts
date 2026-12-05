@@ -1,0 +1,3 @@
+# MyAutoHotKeyScripts
+
+AutoHotKey scripts collection
