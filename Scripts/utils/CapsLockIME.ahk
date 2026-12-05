@@ -1,8 +1,5 @@
 #Requires AutoHotKey v2.0
 #SingleInstance Force
-#NoEnv
-#Warn All
-#Persistent
 
 ; =============================================================================
 ; CapsLockIME.ahk - CapsLock キーで IME 切替 + 本来機能両立 (Group 1 実装)
@@ -25,13 +22,13 @@ class CapsLockIMEConfig {
     static HoldThreshold := 500        ; 長押し判定閾値
 
     ; IME 切替キーコード (環境別)
-    static IME_KeyCodes := {
-        "Microsoft": "{vkF3sc029}",      ; 変換/無変換 (かな/英数トグル)
-        "Google":    "{vkF3sc070}",      ; Google IME: かな/英数 (一般的)
-        "GoogleAlt": "{vk1Dsc07B}",      ; Google IME 代替: 無変換キー
-        "ATOK":      "{vkF3sc029}",      ; ATOK も同じことが多い
-        "Default":   "{vkF3sc029}"       ; フォールバック
-    }
+    static IME_KeyCodes := Map(
+        "Microsoft", "{vkF3sc029}",
+        "Google",    "{vkF3sc070}",
+        "GoogleAlt", "{vk1Dsc07B}",
+        "ATOK",      "{vkF3sc029}",
+        "Default",   "{vkF3sc029}"
+    )
 
     ; 現在検出された IME タイプ
     static CurrentIME := "Default"
@@ -46,6 +43,7 @@ class CapsLockIMEState {
     static PressCount := 0
     static HoldTimer := 0
     static HoldTimerFired := false    ; レースコンディション対策: 発火済みフラグ
+    static TapTimer := 0              ; 単押し確定用タイマー
     static IsHeld := false
     static CapsLockState := false
 
@@ -55,6 +53,10 @@ class CapsLockIMEState {
         if this.HoldTimer {
             this.HoldTimer.Delete()
             this.HoldTimer := 0
+        }
+        if this.TapTimer {
+            this.TapTimer.Delete()
+            this.TapTimer := 0
         }
         this.HoldTimerFired := false
         this.IsHeld := false
@@ -233,12 +235,7 @@ CapsLockDownHandler() {
     if (CapsLockIMEState.HoldTimer) {
         CapsLockIMEState.HoldTimer.Delete()
     }
-    CapsLockIMEState.HoldTimer := SetTimer(() => {
-        CapsLockIMEState.HoldTimerFired := true
-        CapsLockIMEState.IsHeld := true
-        Log("Hold detected (>=" CapsLockIMEConfig.HoldThreshold "ms) -> Native CapsLock toggle")
-        ToggleNativeCapsLock()
-    }, CapsLockIMEConfig.HoldThreshold)
+    CapsLockIMEState.HoldTimer := SetTimer(HoldTimerCallback, CapsLockIMEConfig.HoldThreshold)
 
     ; 二度押し判定 (即時実行)
     if (CapsLockIMEState.PressCount >= 2 && timeSinceLastPress <= CapsLockIMEConfig.DoubleTapTimeout) {
@@ -250,13 +247,7 @@ CapsLockDownHandler() {
     }
 
     ; 単押し確定はタイムアウト後 (Hold 確定しなければ IME 切替)
-    SetTimer(() => {
-        if (!CapsLockIMEState.IsHeld && CapsLockIMEState.PressCount == 1) {
-            Log("Single tap confirmed -> IME toggle")
-            SendIMEToggle()
-        }
-        CapsLockIMEState.Reset()
-    }, CapsLockIMEConfig.TapTimeout)
+    CapsLockIMEState.TapTimer := SetTimer(TapTimerCallback, CapsLockIMEConfig.TapTimeout)
 }
 
 /**
@@ -272,6 +263,10 @@ CapsLockUpHandler() {
         CapsLockIMEState.HoldTimer.Delete()
         CapsLockIMEState.HoldTimer := 0
     }
+    if (CapsLockIMEState.TapTimer) {
+        CapsLockIMEState.TapTimer.Delete()
+        CapsLockIMEState.TapTimer := 0
+    }
 
     if (CapsLockIMEState.IsHeld) {
         ; 長押し確定済み: 何もしない (ToggleNativeCapsLock は Down 側で実行済み)
@@ -286,12 +281,35 @@ CapsLockUpHandler() {
 }
 
 /**
+ * タイマーコールバック: 長押し判定
+ */
+HoldTimerCallback() {
+    global CapsLockIMEState
+    CapsLockIMEState.HoldTimerFired := true
+    CapsLockIMEState.IsHeld := true
+    Log("Hold detected (>=" CapsLockIMEConfig.HoldThreshold "ms) -> Native CapsLock toggle")
+    ToggleNativeCapsLock()
+}
+
+/**
+ * タイマーコールバック: 単押し確定
+ */
+TapTimerCallback() {
+    global CapsLockIMEState
+    if (!CapsLockIMEState.IsHeld && CapsLockIMEState.PressCount == 1) {
+        Log("Single tap confirmed -> IME toggle")
+        SendIMEToggle()
+    }
+    CapsLockIMEState.Reset()
+}
+
+/**
  * 初期化処理
  */
 Init() {
     Log("=== CapsLockIME Starting ===")
     Log("AHK Version: " A_AhkVersion)
-    Log("OS: " A_OSVersion " Build: " A_OSBuild)
+    Log("OS: " A_OSVersion)
 
     ; IME 検出
     DetectIME()
@@ -326,6 +344,11 @@ Cleanup() {
 
     try Hotkey("CapsLock", "CapsLockDownHandler", "Off")
     try Hotkey("CapsLock Up", "CapsLockUpHandler", "Off")
+
+    if (CapsLockIMEState.TapTimer) {
+        CapsLockIMEState.TapTimer.Delete()
+        CapsLockIMEState.TapTimer := 0
+    }
 
     CapsLockIMEState.Reset()
 

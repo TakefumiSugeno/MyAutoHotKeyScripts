@@ -38,6 +38,7 @@ operations:
       - "完了時は全テスト/カバレッジ出力（DoD）後に se-reviewer 1体で Apply Verify（公式 openspec-verify-change または verify-fallback.md）を実施し、UAT へ進む"
       - "既存テスト改ざん・skip 化・TODO 残し・空 catch 禁止。保留指摘には [HOLD-01] 連番タグを付与する"
       - "AutoHotKey 固有: #Requires, #SingleInstance, #Persistent, #NoEnv 等のディレクティブを適切に使用する"
+      - "【必須】コンパイル検証: Ahk2Exe で .exe 生成が成功すること（CLI 実行 → ファイル存在確認）。v2.0.33 既知バグ（サイレント失敗）の場合は Ahk2Exe GUI でエラー確認 → 別バージョン Ahk2Exe 使用または .ahk 直接実行運用へ切替し、.exe 生成を完了させること"
   archive:
     guidance:
       - "UAT 承認後、handover.md（UAT承認記録・テスト結果・[HOLD-01] 保留転記）を作成し、verify-gate.ps1 -Gate archive を実行する"

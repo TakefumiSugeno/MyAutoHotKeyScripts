@@ -25,6 +25,7 @@ Windows 10/11 環境でのホットキー設定、キーリマップ、GUI自動
 - **環境変数**: `A_ScriptDir`、`A_WorkingDir` 等の組み込み変数を優先。外部設定は `.ini` または JSON で管理
 - **命名規則**: 関数・変数は PascalCase、定数は UPPER_SNAKE_CASE、ホットキーラベルは説明的な名前
 - **テスト**: 純粋関数は単体テスト可能な形で分離。GUI/OS操作部分は統合テストでカバー
+- **コンパイル検証（必須）**: Ahk2Exe で `.exe` 生成が成功すること。CLI: `Ahk2Exe.exe /in script.ahk /out out.exe /base "C:\Program Files\AutoHotkey\v2\AutoHotkey.exe"` → ファイル存在確認。v2.0.33 既知バグ（終了コード 0 だがファイル未生成）時は Ahk2Exe GUI でエラー確認 → 別バージョン Ahk2Exe 使用または `.ahk` 直接実行運用へ切替
 
 ---
 

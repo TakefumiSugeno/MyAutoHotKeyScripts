@@ -2,6 +2,9 @@
 test/TestResults/
 Tests/TestResults/
 
+# Local build artifacts
+build/
+
 # AutoHotKey compiled scripts
 *.exe
 *.ahk.exe
