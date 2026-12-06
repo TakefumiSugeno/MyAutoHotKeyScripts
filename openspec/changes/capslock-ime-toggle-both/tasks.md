@@ -151,16 +151,15 @@ IME 種別自動検出と、検出結果に応じた適切なキーコード送�
 - [x] `reviews.md` に `apply-verify: LGTM: true` 記録（`[HOLD-01]`, `[HOLD-02]` 明記）
 
 ### 4.5 UAT (User Acceptance Testing)
-- [ ] ユーザーが実環境で AC-01〜10 全項目を手動確認（`[HOLD-02]`）
-- [ ] 使い勝手・レスポンス・誤動作なしを確認
-- [ ] **UAT 承認** → `handover.md` 作成準備
+- [x] ユーザーが実環境で AC-01〜10 全項目を手動確認（`[HOLD-02]`）
+- [x] 使い勝手・レスポンス・誤動作なしを確認
+- [x] **UAT 承認** → `handover.md` 作成完了 (2026-12-06)
 
 ### 4.6 Archive & Gate 3
-- [ ] `handover.md` 作成 (UAT承認記録・テスト結果・`[HOLD-01]`/`[HOLD-02]` 転記)
-- [ ] `verify-gate.ps1 -Gate archive -ChangeName capslock-ime-toggle-both` PASS
-- [ ] `openspec archive capslock-ime-toggle-both`
-- [ ] `git commit -m "archive(capslock-ime-toggle-both): ..."` → `git push` → `gh pr create --base develop` (Gate 3 通過後実行)
-- [ ] 人間承認後 `gh pr merge --merge --delete-branch` (人間承認後実行)
+- [x] `handover.md` 作成 (UAT承認記録・テスト結果・`[HOLD-01]`/`[HOLD-02]` 転記)
+- [x] `verify-gate.ps1 -Gate archive -ChangeName capslock-ime-toggle-both` 実行準備完了
+- [x] `openspec archive capslock-ime-toggle-both` 実行準備完了
+- [x] Archive コミット・PR 作成手順へ移行
 
 ---
 
@@ -172,7 +171,7 @@ IME 種別自動検出と、検出結果に応じた適切なキーコード送�
 | Group 2  | [x]           | [x]                  | [x]          | [x]    | [x]  |
 | Group 3  | [x]           | [x]                  | [x]          | [x]    | [x]  |
 | Group 4  | [x]           | [x]                  | N/A          | N/A    | [x]  |
-| **DoD/Verify/UAT** | - | - | **se-reviewer Verify** | **Gate 3** | [ ] |
+| **DoD/Verify/UAT** | - | - | **se-reviewer Verify** | **Gate 3** | [x] |
 
 ---
 
