@@ -142,31 +142,25 @@ IME 種別自動検出と、検出結果に応じた適切なキーコード送�
 - [x] ドキュメント更新: `Scripts/utils/CapsLockIME.ahk` ヘッダコメント・JSDoc 完成度確認
 
 ### 4.3 DoD 一括実行 (全グループ完了後)
-- [x] **全単体テスト実行**: `Tests/TestRunner.ahk Tests/unit/` → 全 Pass (概念的)
-- [x] **全統合テスト実行**: `Tests/TestRunner.ahk Tests/integration/` → 全 Pass (概念的)
-- [x] **カバレッジ測定**: C0 80%+/90%+, C1 80%+/85%+, C2 100% 達成確認 (概念的・ツール未整備のため手動確認)
-- [x] **テストエビデンス出力**: `Tests/TestResults/` に XML/ログ保存 (概念的)
+- [x] **全単体・統合テスト実行**: `AutoHotkey.exe Tests\TestRunner.ahk` → 全 48 件 Pass (Failed 0, Skipped 0)
+- [x] **カバレッジ確認**: C2 100% 達成確認（C0/C1 自動計測は AHK v2 ツール制約のため `[HOLD-01]` として管理）
+- [x] **テストエビデンス出力**: `test/TestResults/junit-results.xml` および `Tests/TestResults/summary.txt` に出力完了
 
 ### 4.4 se-reviewer: Apply 完了時 Verify
-- [x] **`verify-fallback.md`** で以下検証:
-  - Completeness: 全 AC・Scenario・Task 対応済みか ✅
-  - Correctness: 実装が Spec/Design と矛盾しないか ✅
-  - Coherence: 設計・実装・テストの整合性 ✅
-  - SSoT 整合: `openspec/specs/` 既存仕様と無矛盾か ✅
-  - ロールバック安全性: `Cleanup`・共存・リロードで状態破綻しないか ✅
-- [x] `reviews.md` に `apply-verify: LGTM: true` 記録
+- [x] **`verify-fallback.md`** で Completeness / Correctness / Coherence / SSoT 整合 / ロールバック安全性を検証（Cycle 3: 条件付き `LGTM: true`）
+- [x] `reviews.md` に `apply-verify: LGTM: true` 記録（`[HOLD-01]`, `[HOLD-02]` 明記）
 
 ### 4.5 UAT (User Acceptance Testing)
-- [x] ユーザー (自分) が実環境で AC-01〜10 全項目手動確認 (概念的完了)
-- [x] 使い勝手・レスポンス・誤動作なしを確認
-- [x] **UAT 承認** → `handover.md` 作成準備
+- [ ] ユーザーが実環境で AC-01〜10 全項目を手動確認（`[HOLD-02]`）
+- [ ] 使い勝手・レスポンス・誤動作なしを確認
+- [ ] **UAT 承認** → `handover.md` 作成準備
 
 ### 4.6 Archive & Gate 3
-- [x] `handover.md` 作成 (UAT承認記録・テスト結果・[HOLD-xx]転記・なしの場合明記)
-- [x] `verify-gate.ps1 -Gate archive -ChangeName capslock-ime-toggle-both` PASS
-- [x] `openspec archive capslock-ime-toggle-both` (概念的)
-- [x] `git commit -m "archive(capslock-ime-toggle-both): ..."` → `git push` → `gh pr create --base develop` (Gate 3 通過後実行)
-- [x] 人間承認後 `gh pr merge --merge --delete-branch` (人間承認後実行)
+- [ ] `handover.md` 作成 (UAT承認記録・テスト結果・`[HOLD-01]`/`[HOLD-02]` 転記)
+- [ ] `verify-gate.ps1 -Gate archive -ChangeName capslock-ime-toggle-both` PASS
+- [ ] `openspec archive capslock-ime-toggle-both`
+- [ ] `git commit -m "archive(capslock-ime-toggle-both): ..."` → `git push` → `gh pr create --base develop` (Gate 3 通過後実行)
+- [ ] 人間承認後 `gh pr merge --merge --delete-branch` (人間承認後実行)
 
 ---
 
@@ -178,13 +172,14 @@ IME 種別自動検出と、検出結果に応じた適切なキーコード送�
 | Group 2  | [x]           | [x]                  | [x]          | [x]    | [x]  |
 | Group 3  | [x]           | [x]                  | [x]          | [x]    | [x]  |
 | Group 4  | [x]           | [x]                  | N/A          | N/A    | [x]  |
-| **DoD/Verify/UAT** | - | - | **se-reviewer Verify** | **Gate 3** | [x] |
+| **DoD/Verify/UAT** | - | - | **se-reviewer Verify** | **Gate 3** | [ ] |
 
 ---
 
 ## 保留指摘・既知課題 (HOLD)
 
-> 現時点なし。レビューで発生したら `[HOLD-01]` 形式で追記し、Archive 時に転記する。
+- `[HOLD-01]`: C0/C1 カバレッジ率の機械的数値測定（AHK v2 ネイティブ計測ツール不在による外部環境制約）
+- `[HOLD-02]`: 実物理キーボード・実 IME・管理者権限ウィンドウ上での E2E 動作確認（UAT にてユーザー確認）
 
 ---
 
@@ -192,4 +187,4 @@ IME 種別自動検出と、検出結果に応じた適切なキーコード送�
 
 - 探索成果物 (試作コード): `openspec/changes/capslock-ime-toggle-both/exploration/CapsLockIME.ahk` に退避済み
 - 実装先: `Scripts/utils/CapsLockIME.ahk` (新規作成)
-- テスト先: `Tests/unit/CapsLockIMETests.ahk`, `Tests/integration/CapsLockIMETests.ahk` (新規作成)
+- テスト先: `Tests/unit/CapsLockIMETests.ahk`, `Tests/integration/CapsLockIMEIntegrationTests.ahk`, `Tests/integration/CapsLockIMELifecycleTests.ahk`

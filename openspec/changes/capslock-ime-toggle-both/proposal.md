@@ -64,7 +64,7 @@ CapsLock キー 1 つで **IME ON/OFF 切替** と **CapsLock 本来の機能（
 - **アーキテクチャ**: 単一ファイル常駐スクリプト (`#Persistent`)、クラスベースで設定・状態・ロジック分離
 - **IME 検出**: 起動時にプロセス名・ウィンドウクラス・レジストリで推定、失敗時はデフォルト (Microsoft)
 - **判定ロジック**: 押下時刻・回数・長押しタイマーの組み合わせで 3 モード振り分け (ステートマシン的)
-- **キーコード送信**: `SendInput` 優先、失敗時 `SendEvent` フォールバック (ゲーム互換性)
+- **キーコード送信**: `SendEvent` 優先 (UIPI 回避)、失敗時 `SendInput` フォールバック
 - **CapsLock 制御**: `SetCapsLockState` (v2 ネイティブ) 優先、失敗時 `Send "{CapsLock}"`
 - **ログ**: `OutputDebug` 統一、レベル付き (INFO/WARN/ERROR/DEBUG)
 

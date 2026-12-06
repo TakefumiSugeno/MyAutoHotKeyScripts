@@ -1,4 +1,4 @@
 schema: spec-driven
 created: 2026-12-06
 x-level: L2
-skip_specs: true
+skip_specs: false

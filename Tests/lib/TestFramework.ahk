@@ -1,143 +1,130 @@
 #Requires AutoHotKey v2.0
-#NoEnv
-#Warn All
 
 ; =============================================================================
-; TestFramework.ahk - テストフレームワーク基盤
+; TestFramework.ahk - AutoHotKey v2 テストフレームワーク (JUnit XML 出力対応)
 ; =============================================================================
 
-/**
- * テストケース基底クラス
- */
-class TestCase {
-    static SetupDone := false
-    static TeardownDone := false
+class TestSuiteRunner {
+    static Results := []
+    static PassedCount := 0
+    static FailedCount := 0
+    static SkippedCount := 0
+    static StartTick := 0
 
-    /**
-     * テスト前処理（オーバーライド可）
-     */
-    SetUp() {
+    static Reset() {
+        this.Results := []
+        this.PassedCount := 0
+        this.FailedCount := 0
+        this.SkippedCount := 0
+        this.StartTick := A_TickCount
     }
 
-    /**
-     * テスト後処理（オーバーライド可）
-     */
-    TearDown() {
-    }
-
-    /**
-     * テスト実行テンプレートメソッド
-     */
-    RunTest(testMethod) {
-        this.SetUp()
-        try {
-            this[testMethod]()
-            Assert.Pass()
-        } catch as err {
-            Assert.Fail(err.Message)
-        } finally {
-            this.TearDown()
-        }
-    }
-}
-
-/**
- * テストスイートクラス
- */
-class TestSuite {
-    static Name := ""
-    static Tests := []
-
-    /**
-     * スイート初期化（オーバーライド可）
-     */
-    static SuiteSetUp() {
-    }
-
-    /**
-     * スイート終了処理（オーバーライド可）
-     */
-    static SuiteTearDown() {
-    }
-
-    /**
-     * スイート内の全テストを実行
-     */
-    static Run() {
-        this.SuiteSetUp()
-        for testName in this.Tests {
+    static RunSuite(suiteClass) {
+        suiteName := suiteClass.Prototype.__Class
+        instance := suiteClass()
+        for testMethod in suiteClass.Tests {
+            t0 := A_TickCount
+            status := "PASS"
+            errMsg := ""
             try {
-                instance := this.New()
-                instance.RunTest(testName)
+                if (HasMethod(instance, "SetUp"))
+                    instance.SetUp()
+                instance.%testMethod%()
             } catch as err {
-                Assert.Fail("Test " testName " crashed: " err.Message)
+                status := "FAIL"
+                errMsg := err.Message (err.Extra != "" ? " (" err.Extra ")" : "")
+            } finally {
+                try {
+                    if (HasMethod(instance, "TearDown"))
+                        instance.TearDown()
+                } catch as tdErr {
+                    if (status = "PASS") {
+                        status := "FAIL"
+                        errMsg := "TearDown failed: " tdErr.Message
+                    }
+                }
+            }
+            durationSec := Round((A_TickCount - t0) / 1000.0, 4)
+            this.Results.Push({
+                Suite: suiteName,
+                Name: testMethod,
+                Status: status,
+                Message: errMsg,
+                Duration: durationSec
+            })
+            if (status = "PASS")
+                this.PassedCount++
+            else if (status = "FAIL")
+                this.FailedCount++
+            else
+                this.SkippedCount++
+        }
+    }
+
+    static EscapeXml(text) {
+        s := String(text)
+        s := StrReplace(s, "&", "&amp;")
+        s := StrReplace(s, "<", "&lt;")
+        s := StrReplace(s, ">", "&gt;")
+        s := StrReplace(s, '"', "&quot;")
+        s := StrReplace(s, "'", "&apos;")
+        return s
+    }
+
+    static ExportJUnitXml(outPath) {
+        total := this.PassedCount + this.FailedCount + this.SkippedCount
+        totalSec := Round((A_TickCount - this.StartTick) / 1000.0, 4)
+
+        SplitPath(outPath, , &dirPath)
+        if (dirPath != "" && !DirExist(dirPath))
+            DirCreate(dirPath)
+
+        xml := '<?xml version="1.0" encoding="UTF-8"?>`n'
+        xml .= '<testsuites name="MyAutoHotKeyScripts" tests="' total '" failures="' this.FailedCount '" errors="0" skipped="' this.SkippedCount '" time="' totalSec '">`n'
+        xml .= '  <testsuite name="CapsLockIME" tests="' total '" failures="' this.FailedCount '" errors="0" skipped="' this.SkippedCount '" time="' totalSec '">`n'
+        for r in this.Results {
+            cls := this.EscapeXml(r.Suite)
+            nm := this.EscapeXml(r.Name)
+            xml .= '    <testcase classname="' cls '" name="' nm '" time="' r.Duration '"'
+            if (r.Status = "PASS") {
+                xml .= ' />`n'
+            } else {
+                xml .= '>`n'
+                xml .= '      <failure message="' this.EscapeXml(r.Message) '">' this.EscapeXml(r.Message) '</failure>`n'
+                xml .= '    </testcase>`n'
             }
         }
-        this.SuiteTearDown()
-    }
-}
+        xml .= '  </testsuite>`n'
+        xml .= '</testsuites>`n'
 
-/**
- * パラメータライズドテスト用ヘルパー
- */
-class ParameterizedTest {
-    /**
-     * データセットでテストを繰り返し実行
-     * @param {Function} testFunc - テスト関数
-     * @param {Array} dataSets - [ [args...], [args...], ... ]
-     */
-    static Run(testFunc, dataSets) {
-        for i, dataSet in dataSets {
-            try {
-                testFunc.Call(dataSet*)
-                Assert.Pass()
-            } catch as err {
-                Assert.Fail("Dataset #" i ": " err.Message)
+        try FileDelete(outPath)
+        FileAppend(xml, outPath, "UTF-8-RAW")
+    }
+
+    static ExportSummaryText(outPath) {
+        total := this.PassedCount + this.FailedCount + this.SkippedCount
+        totalSec := Round((A_TickCount - this.StartTick) / 1000.0, 4)
+
+        SplitPath(outPath, , &dirPath)
+        if (dirPath != "" && !DirExist(dirPath))
+            DirCreate(dirPath)
+
+        out := "========================================`n"
+        out .= "Test Summary`n"
+        out .= "========================================`n"
+        out .= "Total:   " total "`n"
+        out .= "Passed:  " this.PassedCount "`n"
+        out .= "Failed:  " this.FailedCount "`n"
+        out .= "Skipped: " this.SkippedCount "`n"
+        out .= "Time:    " totalSec "s`n"
+        out .= "========================================`n"
+        for r in this.Results {
+            if (r.Status != "PASS") {
+                out .= "[FAIL] " r.Suite "." r.Name ": " r.Message "`n"
             }
         }
-    }
-}
 
-/**
- * テストフィクスチャ管理
- */
-class TestFixture {
-    static Data := Map()
-
-    /**
-     * フィクスチャ登録
-     */
-    static Set(key, value) {
-        this.Data[key] := value
-    }
-
-    /**
-     * フィクスチャ取得
-     */
-    static Get(key) {
-        return this.Data.Has(key) ? this.Data[key] : ""
-    }
-
-    /**
-     * フィクスチャクリア
-     */
-    static Clear() {
-        this.Data.Clear()
-    }
-}
-
-/**
- * 非同期テスト対応（将来拡張用）
- */
-class AsyncTest {
-    static Await(task, timeout := 5000) {
-        start := A_TickCount
-        while !task.IsDone() {
-            if (A_TickCount - start > timeout) {
-                throw "Async test timeout"
-            }
-            Sleep(10)
-        }
-        return task.Result()
+        try FileDelete(outPath)
+        FileAppend(out, outPath, "UTF-8-RAW")
     }
 }

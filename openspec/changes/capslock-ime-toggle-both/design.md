@@ -89,17 +89,17 @@ CapsLock Down
   → DownHandler()
        → currentTime := A_TickCount
        → timeSinceLastPress := currentTime - State.LastPressTime
-       → if timeSinceLastPress > DoubleTapTimeout: PressCount := 0
+       → if timeSinceLastPress > DoubleTapTimeout: 未確定 TapTimer を完結/キャンセル後 PressCount := 0
        → PressCount++
        → LastPressTime := currentTime
+       → if DetermineAction() == "Escape":
+            Reset(), SendEscape(), return
        → HoldTimer 設定 (HoldThreshold 後: IsHeld=true, ToggleNativeCapsLock)
-       → if PressCount>=2 AND timeSinceLastPress<=DoubleTapTimeout:
-            HoldTimer.Delete(), Reset(), SendEscape(), return
-       → TapTimer 設定 (TapTimeout 後: !IsHeld AND PressCount=1 なら SendIMEToggle, Reset)
 CapsLock Up
   → UpHandler()
-       → HoldTimer.Delete() (未発火ならキャンセル)
-       → if IsHeld: Reset() (ToggleNative は Down 側で実行済み)
+       → HoldTimer キャンセル (未発火なら停止)
+       → if IsHeld: Reset() (ToggleNative は HoldTimer 側で実行済み)
+       → else if PressCount == 1: TapTimer 設定 (DoubleTapTimeout 残余時間後: DetermineAction=="Toggle" なら SendIMEToggle, Reset)
 ```
 
 ---
@@ -109,8 +109,8 @@ CapsLock Up
 ### 4.1 ホットキー登録
 
 ```autohotkey
-Hotkey("CapsLock", "CapsLockDownHandler", "On")      ; 下りエッジ
-Hotkey("CapsLock Up", "CapsLockUpHandler", "On")     ; 上りエッジ (AHK v2 構文)
+Hotkey("$CapsLock", CapsLockDownHandler, "On")      ; 下りエッジ ($ フックで自己送信の再帰防止)
+Hotkey("$CapsLock Up", CapsLockUpHandler, "On")     ; 上りエッジ (AHK v2 関数参照)
 ```
 
 - `"On"`: 既存同一ホットキーを上書き (最後勝ち)
@@ -120,8 +120,8 @@ Hotkey("CapsLock Up", "CapsLockUpHandler", "On")     ; 上りエッジ (AHK v2 �
 
 | タイマー | 設定箇所 | 発火条件 | アクション | クリーンアップ | 競合対策 |
 |----------|----------|----------|------------|----------------|----------|
-| `HoldTimer` | DownHandler | `HoldThreshold` 経過 | `HoldTimerFired:=true`, `IsHeld:=true`, `ToggleNativeCapsLock()` | UpHandler で `.Delete()`, 二度押し時 `.Delete()` | **発火済みフラグ `HoldTimerFired` で二重管理**: UpHandler で Delete 後もコールバックが走った場合に無害化 |
-| `TapTimer` | DownHandler (内部) | `TapTimeout` 経過 | `!IsHeld && PressCount=1` なら `SendIMEToggle()`, `Reset()` | 自動 (ワンショット) | `IsHeld` チェックで Hold 確定後に単押し実行防止 |
+| `HoldTimer` | DownHandler | `HoldThreshold` 経過 (ワンショット `-500`) | ガード確認後 `HoldTimerFired:=true`, `IsHeld:=true`, `ToggleNativeCapsLock()` | UpHandler / 二度押し時 `SetTimer(HoldTimerCallback, 0)` | **ガード二重管理**: `HoldTimer == 0` または `!IsPressed` または `HoldTimerFired` なら無害化 |
+| `TapTimer` | UpHandler | `DoubleTapTimeout` 残余時間経過 (ワンショット) | `DetermineAction()` が `"Toggle"` なら `SendIMEToggle()`, `Reset()` | 二度押し時 / Hold確定時 `SetTimer(TapTimerCallback, 0)` | `DoubleTapTimeout` (300ms) 以内の二度押しを確実に捕捉してから単押し確定 |
 
 ### 4.3 キー送信戦略 (UIPI 対策版)
 
@@ -162,7 +162,7 @@ Hotkey("CapsLock Up", "CapsLockUpHandler", "On")     ; 上りエッジ (AHK v2 �
 DetermineAction(pressCount, timeSinceLastPress, isHeld, config) {
     if (isHeld) return "Ctrl"
     if (pressCount >= 2 && timeSinceLastPress <= config.DoubleTapTimeout) return "Escape"
-    if (pressCount == 1) return "Toggle"
+    if (pressCount >= 1) return "Toggle"
     return "None"
 }
 ```
@@ -202,7 +202,7 @@ DetermineAction(pressCount, timeSinceLastPress, isHeld, config) {
 | CPU (アイドル) | 0% | イベント駆動、ポーリングなし |
 | CPU (キー操作時) | <1% (瞬間) | 数 µs 程度の演算 + OS API 呼び出し |
 | ハンドル | タイマー 2-3, ホットキー 2 | `Cleanup()` で全解放 |
-| 起動時間 | <100ms | `DetectIME` の 300ms 待ちが支配的 |
+| 起動時間 | <100ms | `DetectIME` のプロセス/レジストリ参照のみ（待機なし） |
 
 ---
 

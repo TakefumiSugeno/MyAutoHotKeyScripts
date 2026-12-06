@@ -474,3 +474,75 @@
 - **使用プロトコル**: `.opencode/skills/sdd-apply/references/verify-fallback.md`
 
 - **LGTM**: true
+
+
+---
+
+# レビュー記録: capslock-ime-toggle-both / apply-verify / cycle3
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply-verify
+- **タスク**: Cycle 3 再 Verify（Completeness / Correctness / Coherence / メイン仕様 SSoT 整合・ロールバック安全性）
+- **レビュアー**: se (se-reviewer)
+- **使用プロトコル**: .opencode/skills/sdd-apply/references/verify-fallback.md
+- **対象成果物**: `openspec/changes/capslock-ime-toggle-both/{.openspec.yaml,specs/capslock-ime-toggle/spec.md,proposal.md,design.md,test_plan.md,tasks.md,reviews.md}`, `Scripts/utils/CapsLockIME.ahk`, `Tests/TestRunner.ahk`, `Tests/lib/{Assert,TestFramework,Mocks}.ahk`, `Tests/unit/CapsLockIMETests.ahk`, `Tests/integration/CapsLockIMEIntegrationTests.ahk`, `Tests/integration/CapsLockIMELifecycleTests.ahk`, `test/TestResults/junit-results.xml`, `Tests/TestResults/summary.txt`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1: Completeness（網羅性）の検証
+
+- **確認内容・回答**: **PASS（阻止事項 0 件）**。`tasks.md` の Group 1〜4・DoD（4.1〜4.3）が完了、4.4〜4.6 が未完管理、旧 `handover.md` 削除済み、`.openspec.yaml`（`x-level: L2`, `skip_specs: false`）および `specs/capslock-ime-toggle/spec.md`（`SC-01`〜`SC-15`）の全要件が `Scripts/utils/CapsLockIME.ahk` に実装済み。
+- **確認根拠**: `tasks.md` L144-190、`.openspec.yaml` L1-4、`specs/capslock-ime-toggle/spec.md` L1-113、`handover.md` 不在確認。
+
+### 設問2: Correctness（正確性・DoD・テスト網羅性）の検証
+
+- **確認内容・回答**: **PASS（阻止事項 0 件、外部環境制約による `Not verified` 2 件を `[HOLD-01]`/`[HOLD-02]` として条件付き合意）**。`TapTimer` 遅延発火レース対策（`CapsLockDownHandler` での未確定単押し完結＋`TapTimerCallback` ガード）および全 48 件の自動テスト Pass（Failed 0, Skipped 0）・`test/TestResults/junit-results.xml` 出力・`Ahk2Exe` ビルド成功・Gate 2 PASSED を確認済み。
+- **確認根拠**: `Scripts/utils/CapsLockIME.ahk` L318-327, L403-417、`Tests/integration/CapsLockIMEIntegrationTests.ahk` L166-183, L231-260、`test/TestResults/junit-results.xml`、`Tests/TestResults/summary.txt`。
+
+### 設問3: Coherence（一貫性・設計準拠・故障シミュレーション）の検証
+
+- **確認内容・回答**: **PASS（阻止事項 0 件）**。`design.md`・`proposal.md`・`test_plan.md` と実装・仕様が完全同期しており、`#Warn All`, `Persistent()`, `CapsLockIMEAdapter`, `Init()` ロールバック, `OnExit(Cleanup)`, 物理離上フェイルセーフ, `ProcessExist` + `DetectHiddenWindows(true)` が一貫して実装されている。
+- **確認根拠**: `design.md` L92-102, L123-124, L165, L205、`proposal.md` L67、`test_plan.md` L16, L29, L34, L41、`Scripts/utils/CapsLockIME.ahk`。
+
+### 設問4: メイン仕様 SSoT 整合とロールバック安全性の検証
+
+- **確認内容・回答**: **PASS（阻止事項 0 件）**。`openspec/specs/` と競合なく Archive フェーズで安全に同期可能。実装は単一ファイル常駐スクリプトで永続状態変更がなく、`Cleanup()` および `git revert` で安全に復旧可能。
+- **確認根拠**: `openspec/specs/.gitkeep`、`specs/capslock-ime-toggle/spec.md`、`Scripts/utils/CapsLockIME.ahk` L445-470。
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（Apply 完了時 Verify フェーズのため。`IT_RACE_01`〜`04`, `IT_GUARD_01`, `IT_LIFE_01` を含む全 48 件 Pass を確認済み）。
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: [HOLD-01] C0/C1 カバレッジ率の機械的数値測定の未実施（外部環境制約）
+
+- **内容**: AHK v2 ランタイムにはライン/分岐カバレッジ（C0/C1）を自動計測・出力するネイティブツールが存在しないため、C0/C1 の機械的 % 数値は未検証（`Not verified`）。テスト精査により 48 件のテストで主要処理・異常系フォールバック・レースガード・C2 100% 網羅を確認済み。
+- **重要度**: Minor
+- **対応方針**: 保留
+- **理由**: AHK v2 エコシステム上の外部環境制約により自動数値計測が不能であり、他に阻止事項が存在しないため、`[HOLD-01]` として明記し UAT でユーザー判断を仰ぐ。
+- **対応コミット**: 保留（Archive 時に `handover.md` へ転記）
+
+### 指摘2: [HOLD-02] 実物理キーボード・実 IME・管理者権限ウィンドウ上での E2E 動作確認（外部環境制約）
+
+- **内容**: `build/CapsLockIME.exe` のビルド成功・実起動エラーゼロ・正常終了およびアダプタモック経由の統合テスト 16 件は検証済みだが、実機環境での物理キー操作による実 Microsoft IME / Google IME / 管理者権限ウィンドウ上での IME 状態・CapsLock LED 変化の E2E 動作は自動テスト環境制約により未検証（`Not verified`）。
+- **重要度**: Minor
+- **対応方針**: 保留
+- **理由**: 実デスクトップ環境上の物理キー入力・IME 切替・UIPI 越え挙動は自動テストで代替不能な外部環境制約であり、他に阻止事項が存在しないため、`[HOLD-02]` として明記し続く UAT にてユーザー実機確認で受け入れ判断を仰ぐ。
+- **対応コミット**: 保留（Archive 時に `handover.md` へ転記）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: 外部環境制約による `Not verified` 2 件（`[HOLD-01]`, `[HOLD-02]`）を前提とし、UAT にてユーザー承認を得ること（不承認時は `sdd-apply` へ差し戻す）
+- **保留指摘（申し送り）**: `[HOLD-01]`, `[HOLD-02]`
+- **解消済み保留タグ**: なし
+- **次のアクション**: UATへ

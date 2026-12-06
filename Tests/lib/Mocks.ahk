@@ -1,351 +1,153 @@
 #Requires AutoHotKey v2.0
-#NoEnv
-#Warn All
 
 ; =============================================================================
-; Mocks.ahk - モック・スタブライブラリ
-; 外部I/O（ファイル、レジストリ、ネットワーク、OS API）のモック化
+; Mocks.ahk - CapsLockIMEAdapter 向け AHK v2 モックヘルパー
 ; =============================================================================
 
-/**
- * モック基底クラス
- */
-class MockBase {
-    static Calls := Map()      ; 呼び出し履歴
-    static ReturnValues := Map()  ; 戻り値設定
-    static ThrowErrors := Map()   ; 例外スロー設定
+class CapsLockMocks {
+    static SentKeys := []
+    static CapsLockSetCalls := []
+    static RegisteredHotkeys := Map()
+    static Timers := Map()
+    static OnExitCallbacks := []
+    static Logs := []
+    static MockProcesses := Map()
+    static MockWindows := Map()
+    static MockRegistry := Map()
+    static MockCapsLockToggleState := false
+    static MockPhysicalCapsLockDown := false
+    static MockTick := 1000
+    static FailSendEvent := false
+    static FailSendInput := false
+    static FailSetCapsLockState := false
+    static FailSend := false
+    static FailRegRead := false
+    static FailHotkeyName := ""
 
-    /**
-     * 呼び出しを記録
-     */
-    static RecordCall(methodName, params*) {
-        key := methodName
-        if !this.Calls.Has(key)
-            this.Calls[key] := []
-        this.Calls[key].Push({Params: params, Time: A_TickCount})
+    static Install() {
+        this.Reset()
+        CapsLockIMEAdapter.SendEventFn := ObjBindMethod(this, "_SendEvent")
+        CapsLockIMEAdapter.SendInputFn := ObjBindMethod(this, "_SendInput")
+        CapsLockIMEAdapter.SendFn := ObjBindMethod(this, "_Send")
+        CapsLockIMEAdapter.SetCapsLockStateFn := ObjBindMethod(this, "_SetCapsLockState")
+        CapsLockIMEAdapter.GetKeyStateFn := ObjBindMethod(this, "_GetKeyState")
+        CapsLockIMEAdapter.RegReadFn := ObjBindMethod(this, "_RegRead")
+        CapsLockIMEAdapter.ProcessExistFn := ObjBindMethod(this, "_ProcessExist")
+        CapsLockIMEAdapter.WinExistFn := ObjBindMethod(this, "_WinExist")
+        CapsLockIMEAdapter.HotkeyFn := ObjBindMethod(this, "_Hotkey")
+        CapsLockIMEAdapter.SetTimerFn := ObjBindMethod(this, "_SetTimer")
+        CapsLockIMEAdapter.OnExitFn := ObjBindMethod(this, "_OnExit")
+        CapsLockIMEAdapter.OutputDebugFn := ObjBindMethod(this, "_OutputDebug")
+        CapsLockIMEAdapter.GetTickCountFn := ObjBindMethod(this, "_GetTickCount")
     }
 
-    /**
-     * 呼び出し回数取得
-     */
-    static GetCallCount(methodName) {
-        return this.Calls.Has(methodName) ? this.Calls[methodName].Length : 0
-    }
-
-    /**
-     * 最後の呼び出しパラメータ取得
-     */
-    static GetLastCall(methodName) {
-        if this.Calls.Has(methodName) && this.Calls[methodName].Length > 0
-            return this.Calls[methodName][-1]
-        return ""
-    }
-
-    /**
-     * 戻り値設定
-     */
-    static SetReturn(methodName, value) {
-        this.ReturnValues[methodName] := value
-    }
-
-    /**
-     * 例外スロー設定
-     */
-    static SetThrow(methodName, errorMessage) {
-        this.ThrowErrors[methodName] := errorMessage
-    }
-
-    /**
-     * 実行時の振る舞い解決
-     */
-    static Resolve(methodName) {
-        if this.ThrowErrors.Has(methodName)
-            throw Exception(this.ThrowErrors[methodName])
-        if this.ReturnValues.Has(methodName)
-            return this.ReturnValues[methodName]
-        return ""
-    }
-
-    /**
-     * 全クリア
-     */
-    static Reset() {
-        this.Calls.Clear()
-        this.ReturnValues.Clear()
-        this.ThrowErrors.Clear()
-    }
-}
-
-/**
- * ファイルシステム モック
- */
-class FileSystemMock extends MockBase {
-    static Files := Map()  ; path => content
-    static Dirs := Map()   ; path => true
-
-    /**
-     * ファイル存在チェック モック
-     */
-    static FileExist(path) {
-        this.RecordCall("FileExist", path)
-        return this.Resolve("FileExist") != "" ? this.Resolve("FileExist") : this.Files.Has(path)
-    }
-
-    /**
-     * ファイル読み込み モック
-     */
-    static FileRead(path) {
-        this.RecordCall("FileRead", path)
-        if this.Files.Has(path)
-            return this.Files[path]
-        throw Exception("File not found: " path)
-    }
-
-    /**
-     * ファイル書き込み モック
-     */
-    static FileWrite(path, content) {
-        this.RecordCall("FileWrite", path, content)
-        this.Files[path] := content
-        return this.Resolve("FileWrite")
-    }
-
-    /**
-     * ファイル追記 モック
-     */
-    static FileAppend(path, content) {
-        this.RecordCall("FileAppend", path, content)
-        this.Files[path] := this.Files.Get(path, "") content
-        return this.Resolve("FileAppend")
-    }
-
-    /**
-     * ディレクトリ作成 モック
-     */
-    static DirCreate(path) {
-        this.RecordCall("DirCreate", path)
-        this.Dirs[path] := true
-        return this.Resolve("DirCreate")
-    }
-
-    /**
-     * ファイル/ディレクトリ削除 モック
-     */
-    static FileDelete(path) {
-        this.RecordCall("FileDelete", path)
-        this.Files.Delete(path)
-        return this.Resolve("FileDelete")
-    }
-
-    /**
-     * テスト用ファイルセットアップ
-     */
-    static SetupFile(path, content) {
-        this.Files[path] := content
-    }
-
-    /**
-     * テスト用ディレクトリセットアップ
-     */
-    static SetupDir(path) {
-        this.Dirs[path] := true
-    }
-}
-
-/**
- * レジストリ モック
- */
-class RegistryMock extends MockBase {
-    static Values := Map()  ; "HKEY\Path\ValueName" => value
-
-    static Read(rootKey, subKey, valueName := "") {
-        key := rootKey "\" subKey (valueName != "" ? "\" valueName : "")
-        this.RecordCall("Read", rootKey, subKey, valueName)
-        return this.Resolve("Read") != "" ? this.Resolve("Read") : this.Values.Get(key, "")
-    }
-
-    static Write(rootKey, subKey, valueName, value, type := "REG_SZ") {
-        key := rootKey "\" subKey "\" valueName
-        this.RecordCall("Write", rootKey, subKey, valueName, value, type)
-        this.Values[key] := {Value: value, Type: type}
-        return this.Resolve("Write")
-    }
-
-    static Delete(rootKey, subKey, valueName := "") {
-        key := rootKey "\" subKey (valueName != "" ? "\" valueName : "")
-        this.RecordCall("Delete", rootKey, subKey, valueName)
-        this.Values.Delete(key)
-        return this.Resolve("Delete")
-    }
-
-    static SetupValue(rootKey, subKey, valueName, value, type := "REG_SZ") {
-        key := rootKey "\" subKey "\" valueName
-        this.Values[key] := {Value: value, Type: type}
-    }
-}
-
-/**
- * WinAPI モック（DllCall 等のラッパー）
- */
-class WinAPIMock extends MockBase {
-    static Hooks := Map()  ; functionName => callback
-
-    /**
-     * DllCall モック
-     */
-    static DllCall(libName, funcName, args*) {
-        key := libName "." funcName
-        this.RecordCall(key, args*)
-        return this.Resolve(key) != "" ? this.Resolve(key) : 0
-    }
-
-    /**
-     * 特定関数のフック設定
-     */
-    static Hook(libName, funcName, callback) {
-        this.Hooks[libName "." funcName] := callback
-    }
-
-    /**
-     * 戻り値設定
-     */
-    static SetReturn(libName, funcName, value) {
-        this.ReturnValues[libName "." funcName] := value
-    }
-}
-
-/**
- * ネットワーク モック（WinHttp / URLDownloadToFile 等）
- */
-class NetworkMock extends MockBase {
-    static Responses := Map()  ; URL => {StatusCode, Body, Headers}
-    static Requests := []      ; 送信リクエスト履歴
-
-    static Request(url, method := "GET", data := "", headers := "") {
-        this.RecordCall("Request", url, method, data, headers)
-        this.Requests.Push({Url: url, Method: method, Data: data, Headers: headers, Time: A_TickCount})
-
-        if this.Responses.Has(url) {
-            resp := this.Responses[url]
-            return resp.Body
-        }
-        return this.Resolve("Request") != "" ? this.Resolve("Request") : ""
-    }
-
-    static SetupResponse(url, statusCode := 200, body := "", headers := "") {
-        this.Responses[url] := {StatusCode: statusCode, Body: body, Headers: headers}
-    }
-
-    static SetupError(url, errorMessage) {
-        this.ThrowErrors["Request:" url] := errorMessage
-    }
-}
-
-/**
- * GUI/ウィンドウ操作 モック
- */
-class GuiMock extends MockBase {
-    static Windows := Map()  ; HWND => {Title, Class, Process, Visible, ...}
-    static Messages := []    ; 送信メッセージ履歴
-
-    static FindWindow(className, windowTitle := "") {
-        this.RecordCall("FindWindow", className, windowTitle)
-        for hwnd, win in this.Windows {
-            if (className = "" || win.Class = className) && (windowTitle = "" || InStr(win.Title, windowTitle))
-                return hwnd
-        }
-        return this.Resolve("FindWindow") != "" ? this.Resolve("FindWindow") : 0
-    }
-
-    static SendMessage(hwnd, msg, wParam := 0, lParam := 0) {
-        this.RecordCall("SendMessage", hwnd, msg, wParam, lParam)
-        this.Messages.Push({Hwnd: hwnd, Msg: msg, WParam: wParam, LParam: lParam, Time: A_TickCount})
-        return this.Resolve("SendMessage") != "" ? this.Resolve("SendMessage") : 0
-    }
-
-    static PostMessage(hwnd, msg, wParam := 0, lParam := 0) {
-        this.RecordCall("PostMessage", hwnd, msg, wParam, lParam)
-        return this.Resolve("PostMessage") != "" ? this.Resolve("PostMessage") : 1
-    }
-
-    static GetWindowText(hwnd) {
-        this.RecordCall("GetWindowText", hwnd)
-        return this.Windows.Has(hwnd) ? this.Windows[hwnd].Title : ""
-    }
-
-    static SetupWindow(hwnd, title := "", class := "", process := "", visible := true) {
-        this.Windows[hwnd] := {Title: title, Class: class, Process: process, Visible: visible}
-    }
-}
-
-/**
- * クリップボード モック
- */
-class ClipboardMock extends MockBase {
-    static Content := ""
-    static History := []
-
-    static Get() {
-        this.RecordCall("Get")
-        return this.Resolve("Get") != "" ? this.Resolve("Get") : this.Content
-    }
-
-    static Set(text) {
-        this.RecordCall("Set", text)
-        this.History.Push({Content: text, Time: A_TickCount})
-        this.Content := text
-        return this.Resolve("Set")
-    }
-
-    static Clear() {
-        this.RecordCall("Clear")
-        this.Content := ""
-        return this.Resolve("Clear")
-    }
-}
-
-/**
- * 時刻/タイマー モック（テスト用時間制御）
- */
-class TimeMock extends MockBase {
-    static BaseTime := 0
-    static TickOffset := 0
-
-    static Now() {
-        return this.BaseTime + this.TickOffset
-    }
-
-    static TickCount() {
-        return this.BaseTime + this.TickOffset
-    }
-
-    static Advance(ms) {
-        this.TickOffset += ms
+    static Uninstall() {
+        CapsLockIMEAdapter.Reset()
     }
 
     static Reset() {
-        this.BaseTime := A_TickCount
-        this.TickOffset := 0
+        this.SentKeys := []
+        this.CapsLockSetCalls := []
+        this.RegisteredHotkeys := Map()
+        this.Timers := Map()
+        this.OnExitCallbacks := []
+        this.Logs := []
+        this.MockProcesses := Map()
+        this.MockWindows := Map()
+        this.MockRegistry := Map()
+        this.MockCapsLockToggleState := false
+        this.MockPhysicalCapsLockDown := false
+        this.MockTick := 1000
+        this.FailSendEvent := false
+        this.FailSendInput := false
+        this.FailSetCapsLockState := false
+        this.FailSend := false
+        this.FailRegRead := false
+        this.FailHotkeyName := ""
     }
-}
 
-/**
- * 全モック一括リセット
- */
-MocksReset() {
-    FileSystemMock.Reset()
-    RegistryMock.Reset()
-    WinAPIMock.Reset()
-    NetworkMock.Reset()
-    GuiMock.Reset()
-    ClipboardMock.Reset()
-    TimeMock.Reset()
-}
+    static _SendEvent(keys) {
+        if (this.FailSendEvent)
+            throw Error("Mock SendEvent failed")
+        this.SentKeys.Push({Func: "SendEvent", Keys: keys})
+    }
 
-/**
- * 本番環境とテスト環境の切り替えヘルパー
- * 使用例: FileExist := IsTestMode() ? FileSystemMock.FileExist : FileExist
- */
-IsTestMode() {
-    return A_IsCompiled = 0 && FileExist("Tests\TestRunner.ahk")
+    static _SendInput(keys) {
+        if (this.FailSendInput)
+            throw Error("Mock SendInput failed")
+        this.SentKeys.Push({Func: "SendInput", Keys: keys})
+    }
+
+    static _Send(keys) {
+        if (this.FailSend)
+            throw Error("Mock Send failed")
+        this.SentKeys.Push({Func: "Send", Keys: keys})
+    }
+
+    static _SetCapsLockState(state) {
+        if (this.FailSetCapsLockState)
+            throw Error("Mock SetCapsLockState failed")
+        this.CapsLockSetCalls.Push(state)
+        this.MockCapsLockToggleState := (state = "On")
+    }
+
+    static _GetKeyState(key, mode := "") {
+        if (mode = "T")
+            return this.MockCapsLockToggleState ? 1 : 0
+        if (mode = "P")
+            return this.MockPhysicalCapsLockDown ? 1 : 0
+        return this.MockPhysicalCapsLockDown ? 1 : 0
+    }
+
+    static _RegRead(keyName, valueName := "") {
+        if (this.FailRegRead)
+            throw Error("Mock RegRead access denied")
+        fullKey := keyName "\" valueName
+        if (this.MockRegistry.Has(fullKey))
+            return this.MockRegistry[fullKey]
+        throw Error("Mock RegRead key not found: " fullKey)
+    }
+
+    static _ProcessExist(name) {
+        return this.MockProcesses.Has(name) ? this.MockProcesses[name] : 0
+    }
+
+    static _WinExist(criteria) {
+        return this.MockWindows.Has(criteria) ? this.MockWindows[criteria] : 0
+    }
+
+    static _Hotkey(keyName, action, options := "") {
+        if (this.FailHotkeyName != "" && keyName = this.FailHotkeyName)
+            throw Error("Mock Hotkey failed: " keyName)
+        this.RegisteredHotkeys[keyName] := {Action: action, Options: options}
+    }
+
+    static _SetTimer(funcObj, period) {
+        if (period == 0) {
+            if (this.Timers.Has(funcObj))
+                this.Timers.Delete(funcObj)
+        } else {
+            this.Timers[funcObj] := period
+        }
+    }
+
+    static _OnExit(funcObj) {
+        this.OnExitCallbacks.Push(funcObj)
+    }
+
+    static _OutputDebug(text) {
+        this.Logs.Push(text)
+    }
+
+    static _GetTickCount() {
+        return this.MockTick
+    }
+
+    static HasLogContaining(needle) {
+        for line in this.Logs {
+            if (InStr(line, needle))
+                return true
+        }
+        return false
+    }
 }
