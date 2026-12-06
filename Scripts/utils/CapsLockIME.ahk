@@ -316,8 +316,8 @@ Init() {
 
     ; ホットキー登録
     try {
-        Hotkey("CapsLock", "CapsLockDownHandler", "On")
-        Hotkey("CapsLock Up", "CapsLockUpHandler", "On")
+        Hotkey("CapsLock", CapsLockDownHandler, "On")
+        Hotkey("CapsLock Up", CapsLockUpHandler, "On")
         Log("Hotkeys registered: CapsLock, CapsLock Up")
     } catch as err {
         Log("Hotkey registration failed: " err.Message, "ERROR")
@@ -342,8 +342,8 @@ Cleanup() {
 
     CapsLockIMEState.IsEnabled := false
 
-    try Hotkey("CapsLock", "CapsLockDownHandler", "Off")
-    try Hotkey("CapsLock Up", "CapsLockUpHandler", "Off")
+    try Hotkey("CapsLock", CapsLockDownHandler, "Off")
+    try Hotkey("CapsLock Up", CapsLockUpHandler, "Off")
 
     if (CapsLockIMEState.TapTimer) {
         CapsLockIMEState.TapTimer.Delete()
