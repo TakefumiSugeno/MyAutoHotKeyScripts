@@ -1,5 +1,6 @@
 #Requires AutoHotKey v2.0
 #SingleInstance Force
+Persistent()
 
 ; =============================================================================
 ; CapsLockIME.ahk - CapsLock キーで IME 切替 + 本来機能両立 (Group 1 実装)
@@ -44,21 +45,27 @@ class CapsLockIMEState {
     static HoldTimer := 0
     static HoldTimerFired := false    ; レースコンディション対策: 発火済みフラグ
     static TapTimer := 0              ; 単押し確定用タイマー
+    static IsPressed := false         ; キーリピート抑制フラグ
     static IsHeld := false
     static CapsLockState := false
+
+    static CancelHoldTimer() {
+        SetTimer(HoldTimerCallback, 0)
+        this.HoldTimer := 0
+    }
+
+    static CancelTapTimer() {
+        SetTimer(TapTimerCallback, 0)
+        this.TapTimer := 0
+    }
 
     static Reset() {
         this.LastPressTime := 0
         this.PressCount := 0
-        if this.HoldTimer {
-            this.HoldTimer.Delete()
-            this.HoldTimer := 0
-        }
-        if this.TapTimer {
-            this.TapTimer.Delete()
-            this.TapTimer := 0
-        }
+        this.CancelHoldTimer()
+        this.CancelTapTimer()
         this.HoldTimerFired := false
+        this.IsPressed := false
         this.IsHeld := false
     }
 
@@ -74,8 +81,10 @@ class CapsLockIMEState {
  */
 Log(message, level := "INFO") {
     try {
-        timestamp := FormatTime("yyyy-MM-dd HH:mm:ss.fff")
+        timestamp := FormatTime(, "yyyy-MM-dd HH:mm:ss") "." A_MSec
         OutputDebug("[" timestamp "] [CapsLockIME] [" level "] " message)
+    } catch {
+        ; OutputDebug 失敗時は無視
     }
 }
 
@@ -113,7 +122,7 @@ DetectIME() {
 
     ; 2. フォールバック: レジストリの既定 IME から推定
     try {
-        imeID := RegRead("HKCU", "Keyboard Layout\Preload", "1")
+        imeID := RegRead("HKCU\Keyboard Layout\Preload", "1")
         if (imeID = "00000411") {
             CapsLockIMEConfig.CurrentIME := "Microsoft"
             Log("Detected IME via registry: Microsoft IME")
@@ -134,9 +143,7 @@ DetectIME() {
  * 優先順位: SendEvent (UIPI 回避) → SendInput (フォールバック)
  */
 SendIMEToggle() {
-    keyCode := CapsLockIMEConfig.IME_KeyCodes[CapsLockIMEConfig.CurrentIME]
-    if !keyCode
-        keyCode := CapsLockIMEConfig.IME_KeyCodes["Default"]
+    keyCode := CapsLockIMEConfig.IME_KeyCodes.Get(CapsLockIMEConfig.CurrentIME, CapsLockIMEConfig.IME_KeyCodes["Default"])
 
     Log("Sending IME toggle key: " keyCode " (IME: " CapsLockIMEConfig.CurrentIME ")")
 
@@ -214,11 +221,16 @@ SendEscape() {
 /**
  * CapsLock 押下ハンドラ
  */
-CapsLockDownHandler() {
+CapsLockDownHandler(*) {
     global CapsLockIMEState, CapsLockIMEConfig
 
     if !CapsLockIMEState.IsEnabled
         return
+
+    ; 長押し中の OS キーリピートを無視
+    if CapsLockIMEState.IsPressed
+        return
+    CapsLockIMEState.IsPressed := true
 
     currentTime := A_TickCount
     timeSinceLastPress := currentTime - CapsLockIMEState.LastPressTime
@@ -231,60 +243,62 @@ CapsLockDownHandler() {
     CapsLockIMEState.PressCount++
     CapsLockIMEState.LastPressTime := currentTime
 
-    ; 長押し判定タイマー設定
-    if (CapsLockIMEState.HoldTimer) {
-        CapsLockIMEState.HoldTimer.Delete()
-    }
-    CapsLockIMEState.HoldTimer := SetTimer(HoldTimerCallback, CapsLockIMEConfig.HoldThreshold)
-
     ; 二度押し判定 (即時実行)
     if (CapsLockIMEState.PressCount >= 2 && timeSinceLastPress <= CapsLockIMEConfig.DoubleTapTimeout) {
-        CapsLockIMEState.HoldTimer.Delete()
-        CapsLockIMEState.HoldTimer := 0
+        CapsLockIMEState.CancelHoldTimer()
+        CapsLockIMEState.CancelTapTimer()
         CapsLockIMEState.Reset()
+        CapsLockIMEState.IsPressed := true
         SendEscape()
         return
     }
 
-    ; 単押し確定はタイムアウト後 (Hold 確定しなければ IME 切替)
-    CapsLockIMEState.TapTimer := SetTimer(TapTimerCallback, CapsLockIMEConfig.TapTimeout)
+    ; 長押し判定タイマー設定 (ワンショット: 負の値)
+    CapsLockIMEState.CancelHoldTimer()
+    SetTimer(HoldTimerCallback, -CapsLockIMEConfig.HoldThreshold)
+    CapsLockIMEState.HoldTimer := HoldTimerCallback
 }
 
 /**
  * CapsLock 離上ハンドラ
  */
-CapsLockUpHandler() {
-    global CapsLockIMEState
+CapsLockUpHandler(*) {
+    global CapsLockIMEState, CapsLockIMEConfig
+
+    CapsLockIMEState.IsPressed := false
 
     if !CapsLockIMEState.IsEnabled
         return
 
-    if (CapsLockIMEState.HoldTimer) {
-        CapsLockIMEState.HoldTimer.Delete()
-        CapsLockIMEState.HoldTimer := 0
-    }
-    if (CapsLockIMEState.TapTimer) {
-        CapsLockIMEState.TapTimer.Delete()
-        CapsLockIMEState.TapTimer := 0
-    }
+    ; 長押し未確定で離したら長押しタイマーをキャンセル
+    CapsLockIMEState.CancelHoldTimer()
 
     if (CapsLockIMEState.IsHeld) {
-        ; 長押し確定済み: 何もしない (ToggleNativeCapsLock は Down 側で実行済み)
+        ; 長押し確定済み: 何もしない (ToggleNativeCapsLock は HoldTimer 側で実行済み)
         ; レース対策: HoldTimerFired=true ならコールバック発火済みなので無害
         if (CapsLockIMEState.HoldTimerFired) {
             Log("HoldTimer already fired, Up handler cleanup only")
         }
         Log("Hold released")
         CapsLockIMEState.Reset()
+        return
     }
-    ; 単押し・二度押しの場合は Down 側の SetTimer が処理
+
+    ; 単押し候補 (PressCount == 1): 二度押し待ちタイマー開始 (ワンショット: 負の値)
+    if (CapsLockIMEState.PressCount == 1) {
+        CapsLockIMEState.CancelTapTimer()
+        SetTimer(TapTimerCallback, -CapsLockIMEConfig.TapTimeout)
+        CapsLockIMEState.TapTimer := TapTimerCallback
+    }
 }
 
 /**
  * タイマーコールバック: 長押し判定
  */
 HoldTimerCallback() {
-    global CapsLockIMEState
+    global CapsLockIMEState, CapsLockIMEConfig
+    CapsLockIMEState.HoldTimer := 0
+    CapsLockIMEState.CancelTapTimer()
     CapsLockIMEState.HoldTimerFired := true
     CapsLockIMEState.IsHeld := true
     Log("Hold detected (>=" CapsLockIMEConfig.HoldThreshold "ms) -> Native CapsLock toggle")
@@ -296,6 +310,7 @@ HoldTimerCallback() {
  */
 TapTimerCallback() {
     global CapsLockIMEState
+    CapsLockIMEState.TapTimer := 0
     if (!CapsLockIMEState.IsHeld && CapsLockIMEState.PressCount == 1) {
         Log("Single tap confirmed -> IME toggle")
         SendIMEToggle()
@@ -314,18 +329,18 @@ Init() {
     ; IME 検出
     DetectIME()
 
-    ; ホットキー登録
+    ; ホットキー登録 ($ プレフィックスで Send("{CapsLock}") からの再帰を防止)
     try {
-        Hotkey("CapsLock", CapsLockDownHandler, "On")
-        Hotkey("CapsLock Up", CapsLockUpHandler, "On")
-        Log("Hotkeys registered: CapsLock, CapsLock Up")
+        Hotkey("$CapsLock", CapsLockDownHandler, "On")
+        Hotkey("$CapsLock Up", CapsLockUpHandler, "On")
+        Log("Hotkeys registered: $CapsLock, $CapsLock Up")
     } catch as err {
         Log("Hotkey registration failed: " err.Message, "ERROR")
         throw
     }
 
-    ; 終了処理登録
-    OnExit("Cleanup")
+    ; 終了処理登録 (AHK v2 では関数オブジェクトを渡す)
+    OnExit(Cleanup)
 
     ; 初期状態同期
     CapsLockIMEState.UpdateCapsLockState()
@@ -337,18 +352,13 @@ Init() {
 /**
  * 終了処理
  */
-Cleanup() {
+Cleanup(*) {
     Log("=== CapsLockIME Shutting down ===")
 
     CapsLockIMEState.IsEnabled := false
 
-    try Hotkey("CapsLock", CapsLockDownHandler, "Off")
-    try Hotkey("CapsLock Up", CapsLockUpHandler, "Off")
-
-    if (CapsLockIMEState.TapTimer) {
-        CapsLockIMEState.TapTimer.Delete()
-        CapsLockIMEState.TapTimer := 0
-    }
+    try Hotkey("$CapsLock", CapsLockDownHandler, "Off")
+    try Hotkey("$CapsLock Up", CapsLockUpHandler, "Off")
 
     CapsLockIMEState.Reset()
 
