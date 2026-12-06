@@ -1,0 +1,45 @@
+schema: spec-driven
+
+context: |
+  Language: Japanese
+  All artifacts must be written in Japanese.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  # プロジェクト固有コンテキスト
+  - 開発手法: OpenSpec SDD × TDD（詳細規約は AGENTS.md と各 sdd-* スキルを参照）
+  - ベースブランチ: develop
+  - 技術スタック: AutoHotKey v2.0+
+  - TDD網羅基準: C0 全体80%+/差分90%+、C1 全体80%+/差分85%+、C2 100%、Scenario 100%、外部I/O以外のモックとテスト改ざん禁止
+  - フェーズゲート: 各移行時は verify-gate.ps1 -Gate <pre-propose|propose|apply|archive> の PASSED を必須とする
+  - 対象OS: Windows 10/11
+  - スクリプト拡張子: .ahk
+  - テストフレームワーク: AHK Test Framework (自作) またはカスタムテストランナー
+
+rules:
+  proposal:
+    - "開始直前に Gate 0（develop 最新化・トピックブランチ作成・verify-gate.ps1 -Gate pre-propose）を実施する"
+    - "規模レベル（L1/L2/L3）・変更種別（feat/fix/refactor）・What & Why・Non-goals・受け入れ基準（Given/When/Then）を明記する"
+    - "user-reviewer / se-reviewer は各自の担当セクションのみレビューし、verify-gate.ps1 -Gate propose 通過後に合意する"
+  specs:
+    - "外部観測可能な振る舞いと既存仕様（openspec/specs/）との無矛盾性を保ち、全要件に検証可能な Scenario を付与する"
+    - "ホットキー・リマップ・GUI自動化等の Windows 固有挙動は OS API レベルで検証可能に記述する"
+  design:
+    - "責務分離・データフロー・I/F・エラー方針を記述し、L2/L3 は軽量 test_plan.md（C0/C1/C2目標・トレーサビリティ・C2表）を作成する"
+    - "UI変更時は単一ファイル mockup.html で初期/空/正常/エラー状態を検証可能にする"
+    - "常駐スクリプトのライフサイクル（起動・終了・リロード・エラー復旧）を明記する"
+  tasks:
+    - "機能グループ単位（## 1. ...）に分け、各グループに「qa-tester Red → pg-implementer Green/Refactor → PG/QAレビュー → Gate 2」を配置する"
+    - "fix は最初のタスクを Root Cause 特定＋再現 Red テストとし、最終段に DoD一括実行と se-reviewer Verify を置く"
+
+operations:
+  apply:
+    guidance:
+      - "グループ単位で Red → Green → Refactor → 担当限定レビュー（Cycle 2+ は NG ロール×差分のみ）を回し、Gate 2 通過後に [x] 更新・commit する"
+      - "完了時は全テスト/カバレッジ出力（DoD）後に se-reviewer 1体で Apply Verify（公式 openspec-verify-change または verify-fallback.md）を実施し、UAT へ進む"
+      - "既存テスト改ざん・skip 化・TODO 残し・空 catch 禁止。保留指摘には [HOLD-01] 連番タグを付与する"
+      - "AutoHotKey 固有: #Requires, #SingleInstance, #Persistent, #NoEnv 等のディレクティブを適切に使用する"
+      - "【必須】コンパイル検証: Ahk2Exe で .exe 生成が成功すること（CLI 実行 → ファイル存在確認）。v2.0.33 既知バグ（サイレント失敗）の場合は Ahk2Exe GUI でエラー確認 → 別バージョン Ahk2Exe 使用または .ahk 直接実行運用へ切替し、.exe 生成を完了させること"
+  archive:
+    guidance:
+      - "UAT 承認後、handover.md（UAT承認記録・テスト結果・[HOLD-01] 保留転記）を作成し、verify-gate.ps1 -Gate archive を実行する"
+      - "LLM サブエージェントは起動せず、PASSED 確認後に openspec archive → commit → push → gh pr create --base develop を実行する（マージは人間承認後）"
