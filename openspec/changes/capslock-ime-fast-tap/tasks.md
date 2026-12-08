@@ -14,9 +14,9 @@
 
 ## 3. DoD 一括検証・コンパイル検証・Apply Verify
 
-- [ ] 3.1 `Tests/TestRunner.ahk` で全テスト（単体・統合・ライフサイクル・実ランタイムスモーク）を一括実行し、全件 Pass・skip 0・`test/TestResults/junit-results.xml` の正常出力、および Prettier（`npx prettier --write "**/*.md"`）・AHK 整形・C0/C1/C2 静的照合完了を確認する
-- [ ] 3.2 `Ahk2Exe.exe /in Scripts\utils\CapsLockIME.ahk /out build\CapsLockIME.exe /base "C:\Program Files\AutoHotkey\v2\AutoHotkey.exe"` を実行して `build/CapsLockIME.exe` の生成とファイル存在を確認する（v2.0.33 既知のサイレント失敗が発生した場合は `AGENTS.md` の手順に従い Ahk2Exe GUI でエラー確認・別バージョンまたは代替確認を実施）
-- [ ] 3.3 `se-reviewer` による Apply 完了時 Verify（`openspec/changes/capslock-ime-fast-tap` 全体の Completeness / Correctness / Coherence・SSoT 整合・ロールバック安全性確認）を実施し、`reviews.md` に `LGTM: true` を記録する
+- [x] 3.1 `Tests/TestRunner.ahk` で全テスト（単体・統合・ライフサイクル・実ランタイムスモーク）を一括実行し、全件 Pass・skip 0・`test/TestResults/junit-results.xml` の正常出力、および Prettier（`npx prettier --write "**/*.md"`）・AHK 整形・C0/C1/C2 静的照合完了を確認する
+- [x] 3.2 `Ahk2Exe.exe /in Scripts\utils\CapsLockIME.ahk /out build\CapsLockIME.exe /base "C:\Program Files\AutoHotkey\v2\AutoHotkey.exe"` を実行して `build/CapsLockIME.exe` の生成とファイル存在を確認する（v2.0.33 既知のサイレント失敗が発生した場合は `AGENTS.md` の手順に従い Ahk2Exe GUI でエラー確認・別バージョンまたは代替確認を実施）
+- [x] 3.3 `se-reviewer` による Apply 完了時 Verify（`openspec/changes/capslock-ime-fast-tap` 全体の Completeness / Correctness / Coherence・SSoT 整合・ロールバック安全性確認）を実施し、`reviews.md` に `LGTM: true` を記録する
 
 ## Workflow follow-up
 

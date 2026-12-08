@@ -383,3 +383,33 @@
 - **保留指摘（申し送り）**: なし
 - **解消済み保留タグ**: なし
 - **次のアクション**: Gate 2 通過後、Group 2 コミットおよび Group 3（DoD 一括検証・コンパイル検証・Apply Verify）へ進む
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply-verify / Final
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply-verify
+- **ロール**: se-reviewer
+- **レビュアー**: se (se-reviewer)
+- **使用プロトコル**: .agents/skills/sdd-apply/references/verify-fallback.md
+- **対象成果物**: `openspec/changes/capslock-ime-fast-tap/{proposal.md, specs/capslock-ime-toggle/spec.md, design.md, test_plan.md, tasks.md, reviews.md}`, `openspec/specs/capslock-ime-toggle/spec.md`, `Scripts/utils/CapsLockIME.ahk`, `Tests/`, `test/TestResults/junit-results.xml`
+
+## 1. Verify 結果サマリ
+
+- **Completeness**: `tasks.md` 1.1〜3.2 完了済み（3.3 は本 Verify 記録後に完了更新）。デルタ仕様の全要件（`SC-16`〜`SC-24` および既存更新）が実装済み、未使用 `TapTimeout` 削除済み。
+- **Correctness**: 全 24 シナリオ（`SC-01`〜`SC-24`）100% 網羅。`test/TestResults/junit-results.xml` にて全 98 件 Pass（Failed 0, Errors 0, Skipped 0）。C2 デシジョンテーブル（`DT-01..05`, `DT-F01..05`, `DT-U01..04`）100%・C0/C1 静的照合充足。`Ahk2Exe.exe` により `build/CapsLockIME_new.exe`（1,112,576 bytes）コンパイル成功確認済み。
+- **Coherence**: `design.md` の責務分離・I/F・送信前リセット・診断ログ仕様および `AGENTS.md` 規約に一貫。
+- **SSoT 整合・ロールバック安全性**: `openspec/specs/capslock-ime-toggle/spec.md` と矛盾なし。単一スクリプト完結のため `git revert` で安全にロールバック可能。
+
+## 2. 指摘事項
+
+なし（阻止事項ゼロ。常駐中 `build/CapsLockIME.exe` の実機置換と実打鍵体感確認は次工程 UAT で実施）
+
+## 3. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: [HOLD-01]
+- **次のアクション**: 最終コミット後、UAT へ進む
