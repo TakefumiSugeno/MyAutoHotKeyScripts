@@ -26,7 +26,28 @@ class CapsLockIMEIntegrationTests {
         "IT_RACE_05_02_WindowOverFlushUpInterrupt_GuardPreventsStalePressState",
         "IT_RACE_05_03_WindowOverFlushABAReentry_DoesNotCorruptState",
         "IT_BOUND_TICK0_DoubleTap_SendsEscape",
-        "IT_GUARD_01_DisabledState_IgnoresHandlers"
+        "IT_GUARD_01_DisabledState_IgnoresHandlers",
+        "IT_SC17_01_OtherKeyDuringTapWait_FlushesImmediatelyAndPreventsDoubleTapMisfire",
+        "IT_SC17_02_ModifierKeyDuringTapWait_IgnoredKeepsWaiting",
+        "IT_SC17_03_KeyDownBeforeCapsLockUp_NoHookActive",
+        "IT_SC18_CapsLockVkDuringTapWait_IgnoredAndDoubleTapSendsEscape",
+        "IT_SC19_01_DelayedTapTimerAfterOtherKeyFlush_NoDuplicateSend",
+        "IT_SC19_02_DelayedHookAfterTapTimer_NoDuplicateSend",
+        "IT_SC19_03_StaleHookInstanceNotification_Ignored",
+        "IT_SC19_04_NullHookZeroArg_MustNotFlush",
+        "IT_SC19_05_DisabledHeldOrInvalidVk_MustNotFlushOrThrow",
+        "IT_SC20_01_HookStartException_LogsWarnAndFallsBackToTapTimer",
+        "IT_SC20_02_HookStopException_LogsWarnAndClearsReference",
+        "IT_SC20_03_DuplicateStartTapFlushHook_StopsPreviousHookFirst",
+        "IT_SC20_04_HookCreationInterruptedByCleanup_NoZombieHook",
+        "IT_SC20_05_HookCreationInterruptedByNewTap_DoesNotClobberNewHook",
+        "IT_SC23_NormalTapTimeout_StopsHookAndResetsState",
+        "IT_SC24_WindowOverPressWhileHookActive_StopsHookFlushesAndStartsNewPress",
+        "DT_F01_OnOtherKeyDown_AllGuardsPass_Flushes",
+        "DT_F02_OnOtherKeyDown_TapTimerInactive_Ignored",
+        "DT_F03_OnOtherKeyDown_KeyPressed_Ignored",
+        "DT_F04_OnOtherKeyDown_HookMismatch_Ignored",
+        "DT_F05_OnOtherKeyDown_IgnoredVk_Ignored"
     ]
 
     SetUp() {
@@ -674,5 +695,649 @@ class CapsLockIMEIntegrationTests {
         CapsLockUpHandler("$CapsLock Up")
         Assert.Equal(0, CapsLockIMEState.PressCount)
         Assert.Equal(0, CapsLockMocks.SentKeys.Length)
+    }
+
+    IT_SC17_01_OtherKeyDuringTapWait_FlushesImmediatelyAndPreventsDoubleTapMisfire() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length, "TapFlushHook must be started on Up with remaining wait")
+        hook := CapsLockMocks.CreatedHooks[1]
+        Assert.True(hook.InProgress)
+        Assert.Equal(hook, CapsLockIMEState.TapFlushHook)
+        Assert.True(CapsLockMocks.Timers.Has(TapTimerCallback))
+
+        ; SendEvent 実行時点で先にフック停止・タイマー停止・状態リセットが完了していること
+        stateResetBeforeSend := false
+        CapsLockMocks.OnSendEvent := (keys) => (
+            stateResetBeforeSend := (
+                CapsLockIMEState.TapFlushHook == 0
+                && CapsLockIMEState.TapTimer == 0
+                && CapsLockIMEState.PressCount == 0
+                && CapsLockIMEState.LastPressTime == 0
+                && !hook.InProgress
+            )
+        )
+
+        ; 待機中に通常物理キー ('a': vk=0x41) を押下 -> 即時フラッシュ
+        CapsLockMocks.MockTick := 1080
+        hook.OnKeyDown.Call(hook, 0x41, 0x1E)
+
+        Assert.True(stateResetBeforeSend, "State and hook must be reset before SendIMEToggle()")
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal("{vkF3sc029}", CapsLockMocks.SentKeys[1].Keys)
+        Assert.False(CapsLockMocks.Timers.Has(TapTimerCallback))
+        Assert.Equal(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.False(hook.InProgress)
+        Assert.Equal("Stopped", hook.EndReason)
+        Assert.Equal(1, CapsLockMocks.StoppedHooks.Length)
+        Assert.Equal(0, CapsLockIMEState.PressCount)
+        Assert.Equal(0, CapsLockIMEState.LastPressTime)
+        Assert.True(CapsLockMocks.HasLogContaining("vk=0x41"))
+        Assert.True(CapsLockMocks.HasLogContaining("result=Flushed"))
+
+        ; 直後 200ms 以内に再押下しても二度押し Escape にならないこと
+        CapsLockMocks.MockTick := 1120
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        Assert.Equal(1, CapsLockIMEState.PressCount)
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+    }
+
+    IT_SC17_02_ModifierKeyDuringTapWait_IgnoredKeepsWaiting() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        modifierVks := [0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C]
+        CapsLockMocks.MockTick := 1080
+        for vk in modifierVks {
+            hook.OnKeyDown.Call(hook, vk, 0x2A)
+        }
+
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length)
+        Assert.True(CapsLockMocks.Timers.Has(TapTimerCallback))
+        Assert.NotEqual(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(hook, CapsLockIMEState.TapFlushHook)
+        Assert.True(hook.InProgress)
+        Assert.Equal(0, CapsLockMocks.StoppedHooks.Length)
+        Assert.Equal(1, CapsLockIMEState.PressCount)
+        Assert.Equal(1000, CapsLockIMEState.LastPressTime)
+        Assert.True(CapsLockMocks.HasLogContaining("Ignored:IgnoredVk"))
+    }
+
+    IT_SC17_03_KeyDownBeforeCapsLockUp_NoHookActive() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+
+        ; CapsLock 押下中 (離上前) は監視フックが起動されていないこと
+        Assert.Equal(0, CapsLockMocks.CreatedHooks.Length)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.False(CapsLockMocks.Timers.Has(TapTimerCallback))
+
+        ; 直接コールバックが呼ばれてもガードで無視されフラッシュしないこと
+        OnOtherKeyDown({Id: 0, InProgress: true, EndReason: ""}, 0x41, 0x1E)
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length)
+        Assert.Equal(1, CapsLockIMEState.PressCount)
+        Assert.True(CapsLockIMEState.IsPressed)
+
+        ; その後の離上で正常に待機タイマーと監視フックが起動されること
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        Assert.True(CapsLockMocks.Timers.Has(TapTimerCallback))
+    }
+
+    IT_SC18_CapsLockVkDuringTapWait_IgnoredAndDoubleTapSendsEscape() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        ; 2回目押下前に CapsLock VK (0x14) のフック通知が来てもフラッシュしないこと
+        CapsLockMocks.MockTick := 1150
+        hook.OnKeyDown.Call(hook, 0x14, 0x3A)
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length)
+        Assert.True(hook.InProgress)
+        Assert.Equal(hook, CapsLockIMEState.TapFlushHook)
+        Assert.Equal(1, CapsLockIMEState.PressCount)
+        Assert.True(CapsLockMocks.HasLogContaining("Ignored:IgnoredVk"))
+
+        ; 続けて 2回目 CapsLock Down -> Escape 送信、フック・タイマー全停止
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal("{Escape}", CapsLockMocks.SentKeys[1].Keys)
+        Assert.False(hook.InProgress)
+        Assert.Equal("Stopped", hook.EndReason)
+        Assert.Equal(1, CapsLockMocks.StoppedHooks.Length)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.Equal(0, CapsLockIMEState.TapTimer)
+        Assert.False(CapsLockMocks.Timers.Has(TapTimerCallback))
+        Assert.False(CapsLockMocks.Timers.Has(HoldTimerCallback))
+        Assert.Equal(0, CapsLockIMEState.PressCount)
+        Assert.Equal(0, CapsLockIMEState.LastPressTime)
+
+        ; 2回目離上後も追加送信されないこと
+        CapsLockMocks.MockTick := 1180
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+    }
+
+    IT_SC19_01_DelayedTapTimerAfterOtherKeyFlush_NoDuplicateSend() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        CapsLockMocks.MockTick := 1080
+        hook.OnKeyDown.Call(hook, 0x41, 0x1E)
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+
+        ; 遅延していた TapTimerCallback が発火しても二重送信しないこと
+        CapsLockMocks.MockTick := 1200
+        TapTimerCallback()
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal(0, CapsLockIMEState.PressCount)
+        Assert.Equal(0, CapsLockIMEState.LastPressTime)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+    }
+
+    IT_SC19_02_DelayedHookAfterTapTimer_NoDuplicateSend() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        ; 先に TapTimerCallback が発火して単押し確定
+        CapsLockMocks.MockTick := 1200
+        TapTimerCallback()
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+
+        ; 停止前に積まれていた遅延フック通知が後から届いても二重送信しないこと
+        CapsLockMocks.MockTick := 1205
+        hook.OnKeyDown.Call(hook, 0x41, 0x1E)
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.True(CapsLockMocks.HasLogContaining("Ignored:TapTimerInactive"))
+    }
+
+    IT_SC19_03_StaleHookInstanceNotification_Ignored() {
+        ; 1回目単押しで oldHook 生成 -> タイムアウトで終了
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        oldHook := CapsLockMocks.CreatedHooks[1]
+
+        CapsLockMocks.MockTick := 1200
+        TapTimerCallback()
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+
+        ; 2回目単押しで newHook が稼働中
+        CapsLockMocks.MockTick := 2000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 2050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+        Assert.Equal(2, CapsLockMocks.CreatedHooks.Length)
+        newHook := CapsLockMocks.CreatedHooks[2]
+        Assert.Equal(newHook, CapsLockIMEState.TapFlushHook)
+
+        ; 2回目待機中に旧フック oldHook からの遅延通知が来ても無視すること
+        CapsLockMocks.MockTick := 2080
+        oldHook.OnKeyDown.Call(oldHook, 0x41, 0x1E)
+
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length, "Stale hook notification must not trigger flush")
+        Assert.Equal(newHook, CapsLockIMEState.TapFlushHook)
+        Assert.True(newHook.InProgress)
+        Assert.True(CapsLockMocks.Timers.Has(TapTimerCallback))
+        Assert.True(CapsLockMocks.HasLogContaining("Ignored:HookMismatch"))
+    }
+
+    IT_SC19_04_NullHookZeroArg_MustNotFlush() {
+        ; ATK_G2_01: TapFlushHook == 0 (例: フック未起動で TapTimer のみ稼働) のとき OnOtherKeyDown(0, 0x41, 0) でフラッシュしない
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        ; TapFlushHook のみ 0 の状態を作る
+        CapsLockIMEState.StopTapFlushHook()
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.NotEqual(0, CapsLockIMEState.TapTimer)
+
+        CapsLockMocks.MockTick := 1080
+        Assert.NotThrows(() => OnOtherKeyDown(0, 0x41, 0))
+
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length, "Null/zero ih must not flush when TapFlushHook is 0")
+        Assert.NotEqual(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(1, CapsLockIMEState.PressCount)
+    }
+
+    IT_SC19_05_DisabledHeldOrInvalidVk_MustNotFlushOrThrow() {
+        ; ATK_G2_02: IsEnabled == false のときフラッシュしない
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        CapsLockIMEState.IsEnabled := false
+        CapsLockMocks.MockTick := 1080
+        Assert.NotThrows(() => OnOtherKeyDown(hook, 0x41, 0x1E))
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length, "Disabled state must not flush")
+        Assert.True(hook.InProgress)
+
+        ; ATK_G2_03: IsHeld == true のときフラッシュしない
+        CapsLockIMEState.Reset()
+        CapsLockMocks.Reset()
+        CapsLockIMEState.IsEnabled := true
+        CapsLockMocks.MockTick := 2000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 2050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+        hook2 := CapsLockMocks.CreatedHooks[1]
+
+        CapsLockIMEState.IsHeld := true
+        CapsLockMocks.MockTick := 2080
+        Assert.NotThrows(() => OnOtherKeyDown(hook2, 0x41, 0x1E))
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length, "Held state must not flush")
+
+        ; ATK_G2_09: 非数値 vk/sc ("", "") および vk=0 で例外送出せずフラッシュもしない
+        CapsLockIMEState.Reset()
+        CapsLockMocks.Reset()
+        CapsLockIMEState.IsEnabled := true
+        CapsLockMocks.MockTick := 3000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 3050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+        hook3 := CapsLockMocks.CreatedHooks[1]
+
+        CapsLockMocks.MockTick := 3080
+        Assert.NotThrows(() => OnOtherKeyDown(hook3, "", ""))
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length, "Non-integer vk/sc must not flush")
+        Assert.NotThrows(() => OnOtherKeyDown(hook3, 0, 0))
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length, "Zero vk must not flush")
+    }
+
+    IT_SC20_01_HookStartException_LogsWarnAndFallsBackToTapTimer() {
+        CapsLockMocks.ThrowOnCreateHook := true
+
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        Assert.NotThrows(() => CapsLockUpHandler("$CapsLock Up"))
+
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.True(CapsLockMocks.HasLogContaining("[WARN]"))
+        Assert.True(CapsLockMocks.HasLogContaining("A_LastError"))
+        Assert.True(CapsLockMocks.Timers.Has(TapTimerCallback))
+        Assert.Equal(-150, CapsLockMocks.Timers[TapTimerCallback])
+
+        ; TapTimer のみで正常に IME トグルへフォールバック継続できること
+        CapsLockMocks.MockTick := 1200
+        TapTimerCallback()
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal("{vkF3sc029}", CapsLockMocks.SentKeys[1].Keys)
+        Assert.Equal(0, CapsLockIMEState.PressCount)
+    }
+
+    IT_SC20_02_HookStopException_LogsWarnAndClearsReference() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        CapsLockMocks.ThrowOnStopHook := true
+
+        CapsLockMocks.MockTick := 1200
+        Assert.NotThrows(() => TapTimerCallback())
+
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook, "TapFlushHook reference must be cleared even when Stop throws")
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal("{vkF3sc029}", CapsLockMocks.SentKeys[1].Keys)
+        Assert.True(CapsLockMocks.HasLogContaining("[WARN]"))
+        Assert.True(CapsLockMocks.HasLogContaining("A_LastError"))
+        Assert.True(CapsLockMocks.HasLogContaining("InProgress=true"))
+        Assert.True(CapsLockMocks.HasLogContaining("EndReason="))
+
+        ; プロパティを持たない空オブジェクト {} 停止例外時のフォールバックログ分岐
+        CapsLockMocks.Logs := []
+        CapsLockIMEState.TapFlushHook := {}
+        Assert.NotThrows(() => CapsLockIMEState.StopTapFlushHook())
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.True(CapsLockMocks.HasLogContaining("[WARN]"))
+        Assert.True(CapsLockMocks.HasLogContaining("InProgress=unavailable"))
+        Assert.True(CapsLockMocks.HasLogContaining("EndReason=unavailable"))
+    }
+
+    IT_SC20_03_DuplicateStartTapFlushHook_StopsPreviousHookFirst() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook1 := CapsLockMocks.CreatedHooks[1]
+        Assert.True(hook1.InProgress)
+
+        ; 停止せず重複して StartTapFlushHook() を呼び出した場合、旧フック hook1 を先に停止すること
+        CapsLockIMEState.StartTapFlushHook()
+
+        Assert.Equal(2, CapsLockMocks.CreatedHooks.Length)
+        hook2 := CapsLockMocks.CreatedHooks[2]
+        Assert.False(hook1.InProgress)
+        Assert.Equal("Stopped", hook1.EndReason)
+        Assert.Equal(1, CapsLockMocks.StoppedHooks.Length)
+        Assert.Equal(hook1, CapsLockMocks.StoppedHooks[1])
+        Assert.Equal(hook2, CapsLockIMEState.TapFlushHook)
+        Assert.True(hook2.InProgress)
+    }
+
+    IT_SC20_04_HookCreationInterruptedByCleanup_NoZombieHook() {
+        ; ATK_G2_11: フック生成中に Cleanup() が割り込んでもゾンビフックを残さない
+        Init()
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+
+        CapsLockMocks.OnCreateHook := (hookObj) => Cleanup("Exit", 0)
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.False(CapsLockIMEState.IsEnabled)
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+        Assert.True(CapsLockIMEState.TapFlushHook == 0, "TapFlushHook must be 0 when Cleanup interrupted hook creation")
+        Assert.False(hook.InProgress, "Interrupted hook must be stopped immediately")
+        Assert.Equal("Stopped", hook.EndReason)
+        Assert.Equal(1, CapsLockMocks.StoppedHooks.Length)
+    }
+
+    IT_SC20_05_HookCreationInterruptedByNewTap_DoesNotClobberNewHook() {
+        ; ATK_G2_14: 1回目のフック生成中に新規単押し＋離上が割り込んでも新世代フックを破壊・上書きしない
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+
+        CapsLockMocks.OnCreateHook := (hookObj) => (
+            CapsLockMocks.MockTick := 1250,
+            CapsLockMocks.MockPhysicalCapsLockDown := true,
+            CapsLockDownHandler("$CapsLock"),
+            CapsLockMocks.MockTick := 1300,
+            CapsLockMocks.MockPhysicalCapsLockDown := false,
+            CapsLockUpHandler("$CapsLock Up")
+        )
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(2, CapsLockMocks.CreatedHooks.Length)
+        hook1 := CapsLockMocks.CreatedHooks[1]
+        hook2 := CapsLockMocks.CreatedHooks[2]
+
+        ; 1. 1回目が生成した旧フック hook1 は即座に停止されていること
+        Assert.False(hook1.InProgress, "Interrupted old hook1 must be stopped immediately")
+        Assert.Equal("Stopped", hook1.EndReason)
+
+        ; 2. 新世代 hook2 が破壊・上書きされず維持されていること
+        Assert.True(CapsLockIMEState.TapFlushHook == hook2, "New generation TapFlushHook must not be clobbered by aborted old start")
+        Assert.True(hook2.InProgress, "New generation hook2 must remain active")
+        Assert.NotEqual(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+
+        ; 3. その後 hook2 に対して他キー押下を行うと正常に IME トグルがフラッシュされ hook2 も停止されること
+        CapsLockMocks.MockTick := 1330
+        OnOtherKeyDown(hook2, 0x41, 0)
+        Assert.Equal(2, CapsLockMocks.SentKeys.Length)
+        Assert.Equal("{vkF3sc029}", CapsLockMocks.SentKeys[2].Keys)
+        Assert.False(hook2.InProgress)
+        Assert.Equal("Stopped", hook2.EndReason)
+        Assert.True(CapsLockIMEState.TapFlushHook == 0)
+        Assert.Equal(0, CapsLockIMEState.TapTimer)
+    }
+
+    IT_SC23_NormalTapTimeout_StopsHookAndResetsState() {
+        Assert.Equal(200, CapsLockIMEConfig.DoubleTapTimeout)
+
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(-150, CapsLockMocks.Timers[TapTimerCallback])
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+        Assert.True(hook.InProgress)
+        Assert.Equal(hook, CapsLockIMEState.TapFlushHook)
+
+        ; 他キーも 2回目も押さずにタイムアウト発火
+        CapsLockMocks.MockTick := 1200
+        TapTimerCallback()
+
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal("{vkF3sc029}", CapsLockMocks.SentKeys[1].Keys)
+        Assert.False(hook.InProgress)
+        Assert.Equal("Stopped", hook.EndReason)
+        Assert.Equal(1, CapsLockMocks.StoppedHooks.Length)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.Equal(0, CapsLockIMEState.TapTimer)
+        Assert.False(CapsLockMocks.Timers.Has(TapTimerCallback))
+        Assert.Equal(0, CapsLockIMEState.PressCount)
+        Assert.Equal(0, CapsLockIMEState.LastPressTime)
+        Assert.False(CapsLockIMEState.IsPressed)
+        Assert.False(CapsLockIMEState.IsHeld)
+    }
+
+    IT_SC24_WindowOverPressWhileHookActive_StopsHookFlushesAndStartsNewPress() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook1 := CapsLockMocks.CreatedHooks[1]
+        Assert.True(hook1.InProgress)
+
+        ; 201ms 以上経過しても TapTimer と TapFlushHook が残存している状態で 2回目押下
+        CapsLockMocks.MockTick := 1201
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+
+        Assert.False(hook1.InProgress)
+        Assert.Equal("Stopped", hook1.EndReason)
+        Assert.Equal(1, CapsLockMocks.StoppedHooks.Length)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.Equal(0, CapsLockIMEState.TapTimer)
+        Assert.False(CapsLockMocks.Timers.Has(TapTimerCallback))
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal("{vkF3sc029}", CapsLockMocks.SentKeys[1].Keys)
+        Assert.Equal(1, CapsLockIMEState.PressCount)
+        Assert.Equal(1201, CapsLockIMEState.LastPressTime)
+        Assert.True(CapsLockIMEState.IsPressed)
+        Assert.False(CapsLockIMEState.IsHeld)
+        Assert.True(CapsLockMocks.Timers.Has(HoldTimerCallback))
+    }
+
+    DT_F01_OnOtherKeyDown_AllGuardsPass_Flushes() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        resetBeforeSend := false
+        CapsLockMocks.OnSendEvent := (keys) => (
+            resetBeforeSend := (
+                CapsLockIMEState.TapTimer == 0
+                && CapsLockIMEState.TapFlushHook == 0
+                && CapsLockIMEState.PressCount == 0
+                && CapsLockIMEState.LastPressTime == 0
+                && !hook.InProgress
+            )
+        )
+
+        CapsLockMocks.MockTick := 1080
+        OnOtherKeyDown(hook, 0x41, 0x1E)
+
+        Assert.True(resetBeforeSend, "DT-F01: Reset() must complete before SendIMEToggle()")
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal("{vkF3sc029}", CapsLockMocks.SentKeys[1].Keys)
+        Assert.False(hook.InProgress)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.Equal(0, CapsLockIMEState.TapTimer)
+        Assert.True(CapsLockMocks.HasLogContaining("result=Flushed"))
+    }
+
+    DT_F02_OnOtherKeyDown_TapTimerInactive_Ignored() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        ; 条件 TapTimer != 0 のみ False に設定 (他3条件は True)
+        CapsLockIMEState.TapTimer := 0
+        CapsLockMocks.MockTick := 1080
+        OnOtherKeyDown(hook, 0x41, 0x1E)
+
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length)
+        Assert.Equal(hook, CapsLockIMEState.TapFlushHook)
+        Assert.True(hook.InProgress)
+        Assert.Equal(0, CapsLockMocks.StoppedHooks.Length)
+        Assert.True(CapsLockMocks.HasLogContaining("Ignored:TapTimerInactive"))
+    }
+
+    DT_F03_OnOtherKeyDown_KeyPressed_Ignored() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        ; 条件 !IsPressed のみ False に設定 (他3条件は True)
+        CapsLockIMEState.IsPressed := true
+        CapsLockMocks.MockTick := 1080
+        OnOtherKeyDown(hook, 0x41, 0x1E)
+
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length)
+        Assert.NotEqual(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(hook, CapsLockIMEState.TapFlushHook)
+        Assert.True(hook.InProgress)
+        Assert.True(CapsLockMocks.HasLogContaining("Ignored:KeyPressed"))
+    }
+
+    DT_F04_OnOtherKeyDown_HookMismatch_Ignored() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+        staleHook := {Id: 999, OnKeyDown: OnOtherKeyDown, InProgress: true, EndReason: ""}
+
+        ; 条件 ih == TapFlushHook のみ False に設定 (他3条件は True)
+        CapsLockMocks.MockTick := 1080
+        OnOtherKeyDown(staleHook, 0x41, 0x1E)
+
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length)
+        Assert.NotEqual(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(hook, CapsLockIMEState.TapFlushHook)
+        Assert.True(hook.InProgress)
+        Assert.True(CapsLockMocks.HasLogContaining("Ignored:HookMismatch"))
+    }
+
+    DT_F05_OnOtherKeyDown_IgnoredVk_Ignored() {
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+
+        ; 条件 !IsIgnoredFlushVk(vk) のみ False に設定 (他3条件は True)
+        CapsLockMocks.MockTick := 1080
+        OnOtherKeyDown(hook, 0x10, 0x2A)
+
+        Assert.Equal(0, CapsLockMocks.SentKeys.Length)
+        Assert.NotEqual(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(hook, CapsLockIMEState.TapFlushHook)
+        Assert.True(hook.InProgress)
+        Assert.True(CapsLockMocks.HasLogContaining("Ignored:IgnoredVk"))
     }
 }

@@ -11,7 +11,12 @@ class CapsLockIMELifecycleTests {
         "LC_SC13_02_SetKeyDelayFailure_LogsWarnAndContinues",
         "IT_SC14_Cleanup_DisablesHotkeysAndResetsState",
         "IT_SC15_Init_CohabitOverwritesWithOnOption",
-        "IT_LIFE_01_Init_SecondHotkeyFails_RollsBackFirst"
+        "IT_LIFE_01_Init_SecondHotkeyFails_RollsBackFirst",
+        "LC_SC14_Cleanup_StopsActiveTapFlushHookAndResetsState",
+        "LC_SC14_02_CancelTimerException_CleanupStillStopsHook",
+        "LC_SC15_InitRollback_LeavesNoActiveHook",
+        "IT_SMOKE_01_RealInputHook_CreateStartStopNoError",
+        "IT_SMOKE_02_RealSetKeyDelay_AppliesMinusOne"
     ]
 
     SetUp() {
@@ -143,5 +148,110 @@ class CapsLockIMELifecycleTests {
         Assert.False(CapsLockIMEState.IsEnabled)
         ; 1つ目のホットキーが Off にロールバックされていること
         Assert.Equal("Off", CapsLockMocks.RegisteredHotkeys["$CapsLock"].Options)
+    }
+
+    LC_SC14_Cleanup_StopsActiveTapFlushHookAndResetsState() {
+        Init()
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+        Assert.True(hook.InProgress)
+        Assert.True(CapsLockMocks.Timers.Has(TapTimerCallback))
+
+        Cleanup("Exit", 0)
+
+        Assert.False(CapsLockIMEState.IsEnabled)
+        Assert.Equal("Off", CapsLockMocks.RegisteredHotkeys["$CapsLock"].Options)
+        Assert.Equal("Off", CapsLockMocks.RegisteredHotkeys["$CapsLock Up"].Options)
+        Assert.False(CapsLockMocks.Timers.Has(HoldTimerCallback))
+        Assert.False(CapsLockMocks.Timers.Has(TapTimerCallback))
+        Assert.Equal(0, CapsLockIMEState.HoldTimer)
+        Assert.Equal(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.False(hook.InProgress)
+        Assert.Equal("Stopped", hook.EndReason)
+        Assert.Equal(1, CapsLockMocks.StoppedHooks.Length)
+        Assert.Equal(0, CapsLockIMEState.PressCount)
+        Assert.Equal(0, CapsLockIMEState.LastPressTime)
+    }
+
+    LC_SC14_02_CancelTimerException_CleanupStillStopsHook() {
+        ; ATK_G2_05: タイマー解除例外時でも Cleanup() が中断せずフック停止と状態リセットを完了すること
+        Init()
+        CapsLockMocks.MockTick := 1000
+        CapsLockMocks.MockPhysicalCapsLockDown := true
+        CapsLockDownHandler("$CapsLock")
+        CapsLockMocks.MockTick := 1050
+        CapsLockMocks.MockPhysicalCapsLockDown := false
+        CapsLockUpHandler("$CapsLock Up")
+
+        Assert.Equal(1, CapsLockMocks.CreatedHooks.Length)
+        hook := CapsLockMocks.CreatedHooks[1]
+        Assert.True(hook.InProgress)
+
+        CapsLockMocks.ThrowOnCancelTimer := true
+        Assert.NotThrows(() => Cleanup("Exit", 0))
+
+        Assert.False(CapsLockIMEState.IsEnabled)
+        Assert.Equal(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(0, CapsLockIMEState.HoldTimer)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+        Assert.False(hook.InProgress)
+        Assert.Equal("Stopped", hook.EndReason)
+        Assert.Equal(1, CapsLockMocks.StoppedHooks.Length)
+        Assert.True(CapsLockMocks.HasLogContaining("[WARN]"))
+    }
+
+    LC_SC15_InitRollback_LeavesNoActiveHook() {
+        CapsLockMocks.FailHotkeyName := "$CapsLock Up"
+        Assert.Throws(() => Init())
+        Assert.False(CapsLockIMEState.IsEnabled)
+        Assert.Equal("Off", CapsLockMocks.RegisteredHotkeys["$CapsLock"].Options)
+        Assert.Equal(0, CapsLockMocks.CreatedHooks.Length)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
+    }
+
+    IT_SMOKE_01_RealInputHook_CreateStartStopNoError() {
+        CapsLockIMEAdapter.Reset()
+        ih := ""
+        cb := (*) => 0
+        try {
+            ih := CapsLockIMEAdapter.CreateTapFlushHookFn.Call(cb)
+            Assert.True(ih is InputHook, "CreateTapFlushHookFn must return an InputHook instance")
+            Assert.True(ih.VisibleText, "InputHook VisibleText must be true")
+            Assert.True(ih.VisibleNonText, "InputHook VisibleNonText must be true")
+            Assert.Equal(1, ih.MinSendLevel, "InputHook MinSendLevel must be 1")
+            Assert.Equal(cb, ih.OnKeyDown, "InputHook OnKeyDown must match callback")
+            Assert.True(ih.InProgress, "Real InputHook must have InProgress == true after Start")
+            CapsLockIMEAdapter.StopTapFlushHookFn.Call(ih)
+            Assert.False(ih.InProgress, "Real InputHook must have InProgress == false after Stop")
+            Assert.Equal("Stopped", ih.EndReason, "Real InputHook EndReason must be Stopped after Stop")
+        } finally {
+            if (IsObject(ih)) {
+                try ih.Stop()
+            }
+            CapsLockMocks.Install()
+        }
+    }
+
+    IT_SMOKE_02_RealSetKeyDelay_AppliesMinusOne() {
+        origDelay := A_KeyDelay
+        origDuration := A_KeyDuration
+        CapsLockIMEAdapter.Reset()
+        try {
+            SetKeyDelay(10, 5)
+            CapsLockIMEAdapter.SetKeyDelayFn.Call(-1, -1)
+            Assert.Equal(-1, A_KeyDelay)
+            Assert.Equal(-1, A_KeyDuration)
+        } finally {
+            SetKeyDelay(origDelay, origDuration)
+            CapsLockMocks.Install()
+        }
     }
 }

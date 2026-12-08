@@ -43,20 +43,22 @@ class CapsLockIMEConfig {
  * 外部 OS / AHK ランタイム境界アダプタ (テスト時にモック差し替え可能)
  */
 class CapsLockIMEAdapter {
-    static SendEventFn := (keys) => SendEvent(keys)
-    static SendInputFn := (keys) => SendInput(keys)
-    static SendFn := (keys) => Send(keys)
-    static SetCapsLockStateFn := (state) => SetCapsLockState(state)
-    static GetKeyStateFn := (key, mode := "") => GetKeyState(key, mode)
-    static RegReadFn := (keyName, valueName := "") => RegRead(keyName, valueName)
-    static ProcessExistFn := (name) => ProcessExist(name)
-    static WinExistFn := (criteria) => WinExist(criteria)
-    static HotkeyFn := (keyName, action, options := "") => Hotkey(keyName, action, options)
-    static SetTimerFn := (funcObj, period) => SetTimer(funcObj, period)
-    static OnExitFn := (funcObj) => OnExit(funcObj)
-    static OutputDebugFn := (text) => OutputDebug(text)
-    static GetTickCountFn := () => A_TickCount
-    static SetKeyDelayFn := (delay := -1, pressDuration := -1) => SetKeyDelay(delay, pressDuration)
+    static __New() => this.Reset()
+
+    /**
+     * 既定の非破壊他キー監視フックを作成・起動
+     * V(非破壊通過) / L0(バッファ無効) / I1(SendLevel>=1 のみ対象) で自己送信を除外する
+     * @param {Func} onKeyDown - キー押下時コールバック (ih, vk, sc) => void
+     * @returns {InputHook} 起動済み InputHook インスタンス
+     */
+    static _CreateDefaultTapFlushHook(onKeyDown) {
+        ih := InputHook("V L0 I1")
+        ih.KeyOpt("{All}", "N")
+        ih.KeyOpt("{CapsLock}{LShift}{RShift}{LCtrl}{RCtrl}{LAlt}{RAlt}{LWin}{RWin}", "-N")
+        ih.OnKeyDown := onKeyDown
+        ih.Start()
+        return ih
+    }
 
     static Reset() {
         this.SendEventFn := (keys) => SendEvent(keys)
@@ -73,6 +75,8 @@ class CapsLockIMEAdapter {
         this.OutputDebugFn := (text) => OutputDebug(text)
         this.GetTickCountFn := () => A_TickCount
         this.SetKeyDelayFn := (delay := -1, pressDuration := -1) => SetKeyDelay(delay, pressDuration)
+        this.CreateTapFlushHookFn := (onKeyDown) => CapsLockIMEAdapter._CreateDefaultTapFlushHook(onKeyDown)
+        this.StopTapFlushHookFn := (hookObj) => hookObj.Stop()
     }
 }
 
@@ -86,19 +90,85 @@ class CapsLockIMEState {
     static HoldTimer := 0
     static HoldTimerFired := false    ; レースコンディション対策: 発火済みフラグ
     static TapTimer := 0              ; 単押し確定用タイマー
+    static TapFlushHook := 0          ; 単押し待機中の非破壊他キー監視フック
     static IsPressed := false         ; キーリピート抑制フラグ
     static IsHeld := false
     static CapsLockState := false
     static StateEpoch := 0            ; 世代トークン: 外部 I/O 中の再入割り込み (ABA) 検出用
 
     static CancelHoldTimer() {
-        CapsLockIMEAdapter.SetTimerFn.Call(HoldTimerCallback, 0)
         this.HoldTimer := 0
+        try {
+            CapsLockIMEAdapter.SetTimerFn.Call(HoldTimerCallback, 0)
+        } catch as err {
+            Log("CancelHoldTimer failed: " err.Message " (A_LastError: " A_LastError ")", "WARN")
+        }
+    }
+
+    static StartTapFlushHook() {
+        ; 重複起動によるゾンビフック防止のため既存フックを先に停止
+        this.StopTapFlushHook()
+        epochBeforeCreate := this.StateEpoch
+        createdHook := 0
+        try {
+            createdHook := CapsLockIMEAdapter.CreateTapFlushHookFn.Call(OnOtherKeyDown)
+        } catch as err {
+            if (this.StateEpoch == epochBeforeCreate)
+                this.TapFlushHook := 0
+            Log("StartTapFlushHook failed: " err.Message " (A_LastError: " A_LastError ")", "WARN")
+            return
+        }
+
+        if (!IsObject(createdHook)) {
+            if (this.StateEpoch == epochBeforeCreate)
+                this.TapFlushHook := 0
+            Log("StartTapFlushHook failed: CreateTapFlushHookFn returned non-object", "WARN")
+            return
+        }
+
+        ; フック生成中に Cleanup / Reset / 状態遷移が割り込んだ場合はゾンビ化を防ぐため即座に停止破棄
+        if (!this.IsEnabled || !this.TapTimer || this.StateEpoch != epochBeforeCreate) {
+            if (this.StateEpoch == epochBeforeCreate)
+                this.TapFlushHook := 0
+            Log("StartTapFlushHook aborted: state changed during hook creation (IsEnabled=" (this.IsEnabled ? "true" : "false") ", TapTimer=" (this.TapTimer ? "active" : "inactive") ")", "DEBUG")
+            try {
+                CapsLockIMEAdapter.StopTapFlushHookFn.Call(createdHook)
+            } catch as stopErr {
+                Log("StopTapFlushHook failed during aborted start: " stopErr.Message " (A_LastError: " A_LastError ")", "WARN")
+            }
+            return
+        }
+
+        this.TapFlushHook := createdHook
+    }
+
+    static StopTapFlushHook() {
+        if (!this.TapFlushHook)
+            return
+        hookObj := this.TapFlushHook
+        ; 再入・例外時でも参照リークしないよう先にクリア
+        this.TapFlushHook := 0
+        try {
+            CapsLockIMEAdapter.StopTapFlushHookFn.Call(hookObj)
+        } catch as err {
+            inProgress := "unavailable"
+            endReason := "unavailable"
+            if (IsObject(hookObj)) {
+                try inProgress := hookObj.InProgress ? "true" : "false"
+                try endReason := hookObj.EndReason
+            }
+            Log("StopTapFlushHook failed: " err.Message " (A_LastError: " A_LastError ", InProgress=" inProgress ", EndReason=" endReason ")", "WARN")
+        }
     }
 
     static CancelTapTimer() {
-        CapsLockIMEAdapter.SetTimerFn.Call(TapTimerCallback, 0)
         this.TapTimer := 0
+        try {
+            CapsLockIMEAdapter.SetTimerFn.Call(TapTimerCallback, 0)
+        } catch as err {
+            Log("CancelTapTimer failed: " err.Message " (A_LastError: " A_LastError ")", "WARN")
+        }
+        this.StopTapFlushHook()
     }
 
     static _StartOneShotTimer(propName, callback, delayMs, label) {
@@ -428,13 +498,16 @@ CapsLockUpHandler(*) {
         Log("CapsLockUpHandler: elapsed=" elapsed "ms waitMs=" waitMs "ms path=TimerWait", "DEBUG")
         CapsLockIMEState.CancelTapTimer()
         CapsLockIMEState._StartOneShotTimer("TapTimer", TapTimerCallback, waitMs, "TapTimer")
+        if (CapsLockIMEState.TapTimer) {
+            CapsLockIMEState.StartTapFlushHook()
+        }
     }
 }
 
 /**
  * 単押し確定処理 (先リセット方式)
  * 外部 I/O 実行前に状態をリセットし、送信中の割り込みによる誤爆・状態破壊を防ぐ
- * @param {String} reason - 確定経路識別子 ("UpImmediate" | "TapTimer" 等)
+ * @param {String} reason - 確定経路識別子 ("UpImmediate" | "TapTimer" | "OtherKeyFlush" 等)
  */
 ConfirmSingleTap(reason) {
     Log("ConfirmSingleTap (" reason ") -> Reset state then IME toggle", "DEBUG")
@@ -464,9 +537,9 @@ HoldTimerCallback() {
  * タイマーコールバック: 単押し確定
  */
 TapTimerCallback() {
-    ; レース対策: キャンセル済みまたは次の押下中なら状態破壊を防ぐため無害化
-    if (!CapsLockIMEState.TapTimer || CapsLockIMEState.IsPressed) {
-        Log("TapTimerCallback ignored (cancelled or key currently pressed)", "DEBUG")
+    ; レース対策: 無効状態 / キャンセル済み / 次の押下中なら状態破壊を防ぐため無害化
+    if (!CapsLockIMEState.IsEnabled || !CapsLockIMEState.TapTimer || CapsLockIMEState.IsPressed) {
+        Log("TapTimerCallback ignored (disabled, cancelled, or key currently pressed)", "DEBUG")
         return
     }
     elapsed := Max(0, CapsLockIMEAdapter.GetTickCountFn.Call() - CapsLockIMEState.LastPressTime)
@@ -476,6 +549,51 @@ TapTimerCallback() {
         return
     }
     CapsLockIMEState.Reset()
+}
+
+/**
+ * 純粋関数: 他キーフラッシュ監視対象外の仮想キーコードか判定
+ * CapsLock (0x14) および修飾キー単体 (Shift/Ctrl/Alt/Win) は対象外とする
+ * @param {Integer} vk - 仮想キーコード
+ * @returns {Boolean} 除外対象なら true、通常キーなら false
+ */
+IsIgnoredFlushVk(vk) {
+    if !(vk is Integer)
+        return false
+    return (vk >= 0xA0 && vk <= 0xA5) || (vk >= 0x10 && vk <= 0x12) || vk = 0x14 || vk = 0x5B || vk = 0x5C
+}
+
+/**
+ * 他キー押下フックコールバック: 単押し待機中の非破壊即時フラッシュ
+ * 多重ガード通過時のみ単押しを確定し、旧フックや修飾キー押下・不正入力を遮断する
+ * @param {Object} ih - 通知元の InputHook インスタンス
+ * @param {Integer} vk - 押下キーの仮想キーコード
+ * @param {Integer} sc - 押下キーのスキャンコード
+ */
+OnOtherKeyDown(ih, vk, sc) {
+    if (!CapsLockIMEState.IsEnabled) {
+        result := "Ignored:Disabled"
+    } else if (!CapsLockIMEState.TapTimer) {
+        result := "Ignored:TapTimerInactive"
+    } else if (CapsLockIMEState.IsPressed) {
+        result := "Ignored:KeyPressed"
+    } else if (CapsLockIMEState.IsHeld || CapsLockIMEState.PressCount != 1) {
+        result := "Ignored:InvalidState"
+    } else if (!CapsLockIMEState.TapFlushHook || !IsObject(ih) || ih != CapsLockIMEState.TapFlushHook) {
+        result := "Ignored:HookMismatch"
+    } else if (!(vk is Integer) || vk <= 0 || IsIgnoredFlushVk(vk)) {
+        result := "Ignored:IgnoredVk"
+    } else {
+        result := "Flushed"
+    }
+
+    vkText := (vk is Integer) ? Format("0x{:02X}", vk) : (IsObject(vk) ? "<object>" : String(vk))
+    scText := (sc is Integer) ? Format("0x{:02X}", sc) : (IsObject(sc) ? "<object>" : String(sc))
+    Log("OnOtherKeyDown: vk=" vkText " sc=" scText " result=" result, "DEBUG")
+
+    if (result = "Flushed") {
+        ConfirmSingleTap("OtherKeyFlush")
+    }
 }
 
 /**

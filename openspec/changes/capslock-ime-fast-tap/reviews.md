@@ -232,3 +232,154 @@
 - **保留指摘（申し送り）**: なし
 - **解消済み保留タグ**: [HOLD-01]
 - **次のアクション**: Gate 2 通過後、Group 1 コミットおよび Group 2 へ進む
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 2 Cycle 1 (pg-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 2 (2.2) 実装レビュー
+- **ロール**: pg-reviewer
+- **レビュアー**: pg-reviewer
+- **サイクル**: 1
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2. 暗黙の仮定・例外握りつぶしの告発, §3. 30%コード削減・過剰抽象化の告発)
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`
+
+## 1. 指摘サマリ（Group 2 Cycle 1 / pg-reviewer）
+
+1. **[Major] `OnOtherKeyDown` の `vk`/`sc` 整数仮定による `Format` 例外クラッシュと無効 `vk <= 0` 誤フラッシュ**: `Log()` 外の `Format("{:02X}")` が非整数でクラッシュし、`vk = 0` でも誤フラッシュする。
+2. **[Major] `CancelTapTimer`/`CancelHoldTimer` の例外無保護と `StartTapFlushHook` 生成中割り込みによるゾンビフックリーク**: `SetTimerFn(0)` 例外時に `StopTapFlushHook()` が未実行になる点、およびフック生成中に `StateEpoch` 変化・`Cleanup()` 割り込みが起きるとゾンビフックが代入される点を修正必須。
+3. **[Minor] `OnOtherKeyDown` / `TapTimerCallback` の `IsEnabled` ガード欠落**: `Cleanup()` 実行中の無効化状態での誤送信を防ぐ。
+4. **[Minor] 冗長記述の削減**: `OnOtherKeyDown` ログ一本化、`StopTapFlushHook` `catch` 簡素化、`IsIgnoredFlushVk` 簡素化、`CapsLockIMEAdapter` の `static __New() => this.Reset()` による重複削減。
+
+## 2. 判定（Group 2 Cycle 1 / pg-reviewer）
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 指摘 1〜4 を反映して Cycle 2 再レビューを実施
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 2 Cycle 1 (qa-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 2 (2.1 テスト / 2.2 実装 Adversarial QA + テストレビュー)
+- **ロール**: qa-reviewer
+- **レビュアー**: qa-reviewer
+- **サイクル**: 1
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§1), openspec/templates/checklist_apply_test.md
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`, `Tests/lib/Mocks.ahk`, `Tests/unit/CapsLockIMETests.ahk`, `Tests/integration/CapsLockIMEIntegrationTests.ahk`, `Tests/integration/CapsLockIMELifecycleTests.ahk`
+
+## 1. Adversarial QA 実行結果要約
+
+- **破壊テスト**: `Tests/_tmp_adversarial_g2.ahk`（実行後削除済み）
+- **判定**: バグ検出（Red / TOTAL=13, PASS=7, FAIL=6, `EXIT=1`）
+- **検出バグ**: `ATK_G2_01`（`TapFlushHook == 0` センチネル衝突）、`ATK_G2_02`（`IsEnabled == false` 時の誤フラッシュ）、`ATK_G2_03`（非数値 `vk`/`sc` で `Format` 例外）、`ATK_G2_05`（`SetTimer(0)` 例外時に `Cleanup()` 中断・フックリーク）、`ATK_G2_09`（`IsHeld == true` 時の誤フラッシュ）、`ATK_G2_11`（フック生成中の `Cleanup()` 割り込みでゾンビフックリーク）
+
+## 2. 指摘サマリ（Group 2 Cycle 1 / qa-reviewer）
+
+1. **[Major] `OnOtherKeyDown` の `TapFlushHook == 0` センチネル衝突（`ATK_G2_01`）**: `!TapFlushHook || !IsObject(ih) || ih != TapFlushHook` で保護必須。
+2. **[Major] `IsEnabled` ガード欠如と `StartTapFlushHook` 生成中割り込みゾンビフックリーク（`ATK_G2_02`, `ATK_G2_11`）**: `IsEnabled` ガードと `StateEpoch` 整合チェック・即停止破棄を追加必須。
+3. **[Major] `CancelTapTimer`/`CancelHoldTimer` の `SetTimer(0)` 例外無保護（`ATK_G2_05`）**: 先クリア＋`try/catch`＋`WARN` ログで `StopTapFlushHook()` まで完遂必須。
+4. **[Minor] `IsHeld`/`PressCount` 整合性ガード欠如と非数値 `vk`/`sc` による `Format` 例外（`ATK_G2_03`, `ATK_G2_09`）**。
+5. **[Major] `IT_SMOKE_01` の甘いアサーション**: `ih is InputHook`, `VisibleText`, `VisibleNonText`, `MinSendLevel == 1`, `OnKeyDown`, `EndReason == "Stopped"` を検証必須。
+6. **[Major/Minor] C1 分岐カバレッジ漏れと甘いアサーション補強**: `IsIgnoredFlushVk` 非整数、`StopTapFlushHook` `"unavailable"` 分岐＋`IT_SC20_02` 値アサート、`UT_STATE_01` の `TapFlushHook` 確認、`DT_F02` 事後状態維持、`Mocks.ahk` の `logLine` 変数名変更。
+
+## 3. 判定（Group 2 Cycle 1 / qa-reviewer）
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 指摘 1〜6 を反映して Cycle 2 再レビューを実施
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 2 Cycle 2 (pg-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 2 (2.2) 実装レビュー（差分再レビュー）
+- **ロール**: pg-reviewer
+- **レビュアー**: pg-reviewer
+- **サイクル**: 2
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2. 暗黙の仮定・例外握りつぶしの告発, §3. 30%コード削減・過剰抽象化の告発)
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`
+
+## 1. 指摘サマリ（Group 2 Cycle 2 / pg-reviewer）
+
+なし（Cycle 1 の指摘 1〜4 がすべて解消され、新たな暗黙の仮定・例外握りつぶし・冗長実装・過剰抽象化なしを確認済み）
+
+## 2. 判定（Group 2 Cycle 2 / pg-reviewer）
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: `qa-reviewer` 承認および Gate 2 通過後、Group 2 コミットへ進む
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 2 Cycle 2 (qa-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 2（Cycle 1 指摘 1〜6 修正後の差分再レビュー・Adversarial QA 再実行）
+- **ロール**: qa-reviewer
+- **レビュアー**: qa-reviewer
+- **サイクル**: 2
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§1), openspec/templates/checklist_apply_test.md
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`, `Tests/lib/Mocks.ahk`, `Tests/unit/CapsLockIMETests.ahk`, `Tests/integration/CapsLockIMEIntegrationTests.ahk`, `Tests/integration/CapsLockIMELifecycleTests.ahk`
+
+## 1. Adversarial QA 実行結果要約（Cycle 2）
+
+- **破壊テスト**: `Tests/_tmp_adversarial_g2_c2.ahk`（実行後削除済み）
+- **判定**: バグ検出（Red / TOTAL=16, PASS=15, FAIL=1, `EXIT=1`）
+- **結果**: Cycle 1 検出の全 6 件（`ATK_G2_01`〜`13`, `15`, `16`）は全 Pass。Cycle 2 修正コードに対し新規攻撃 `ATK_G2_14` 1 件を検出。
+
+## 2. 指摘サマリ（Group 2 Cycle 2 / qa-reviewer）
+
+1. **[Major] `StartTapFlushHook()` の異常・中断分岐における無条件 `this.TapFlushHook := 0` 代入による別世代フック参照破壊・ゾンビ化（`ATK_G2_14`）**: L116・L122・L129 で `this.StateEpoch == epochBeforeCreate` を確認せずに `this.TapFlushHook := 0` を代入しているため、生成中に別世代の単押しが割り込んで `hook2` を設定した場合に `hook2` の参照を破壊してしまう。`if (this.StateEpoch == epochBeforeCreate) this.TapFlushHook := 0` に修正し、回帰テスト `IT_SC20_05` を追加すること。
+
+## 3. 判定（Group 2 Cycle 2 / qa-reviewer）
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 指摘 1 を修正後、Group 2 Cycle 3（`qa-reviewer` のみ）差分再レビューを実施
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 2 Cycle 3 (qa-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 2（Cycle 2 指摘 1 修正後の差分再レビュー・Adversarial QA 再実行）
+- **ロール**: qa-reviewer
+- **レビュアー**: qa-reviewer
+- **サイクル**: 3
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§1), openspec/templates/checklist_apply_test.md
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`, `Tests/lib/Mocks.ahk`, `Tests/unit/CapsLockIMETests.ahk`, `Tests/integration/CapsLockIMEIntegrationTests.ahk`, `Tests/integration/CapsLockIMELifecycleTests.ahk`
+
+## 1. Adversarial QA 実行結果要約（Cycle 3）
+
+- **破壊テスト**: `Tests/_tmp_adversarial_g2_c3.ahk`（実行後削除済み）
+- **判定**: 堅牢性確認（Green / TOTAL=18, PASS=18, FAIL=0, `EXIT=0`）
+- **既存＋補強テスト**: `Total: 98 / Passed: 98 / Failed: 0 / Skipped: 0`（`#Warn All` 警告ゼロ）
+
+## 2. 指摘サマリ（Group 2 Cycle 3 / qa-reviewer）
+
+なし（Cycle 1〜2 の全指摘が解消され、`ATK_G2_14`・`ATK_G2_17`・`ATK_G2_18` 含む全 18 件の破壊テストで堅牢性確認済み）
+
+## 3. 判定（Group 2 Cycle 3 / qa-reviewer）
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: Gate 2 通過後、Group 2 コミットおよび Group 3（DoD 一括検証・コンパイル検証・Apply Verify）へ進む
