@@ -9,7 +9,7 @@ Persistent()
 ; 概要:
 ;   - 単押し: IME ON/OFF 切替 (Microsoft IME / Google IME 両対応)
 ;   - 長押し (500ms以上): CapsLock 本来のトグル (英大文字固定 ON/OFF)
-;   - 二度押し (300ms以内): Escape キーとして機能
+;   - 二度押し (200ms以内): Escape キーとして機能
 ; 対応 IME: Microsoft IME (vkF3sc029), Google IME (vkF3sc070 / vk1Dsc07B 等)
 ; 作成日: 2026-12-06
 ; =============================================================================
@@ -19,9 +19,12 @@ Persistent()
  */
 class CapsLockIMEConfig {
     ; 判定タイムアウト (ms)
-    static TapTimeout := 200           ; 単押し判定基準 (参考値)
-    static DoubleTapTimeout := 300     ; 二度押し判定窓 (単押し確定待ち上限)
+    static DoubleTapTimeout := 200     ; 二度押し判定窓 (単押し確定待ち上限)
     static HoldThreshold := 500        ; 長押し判定閾値
+
+    ; SendEvent キー送信遅延設定 (-1: 完全無遅延、環境に応じて 0 や 10 等へ調整可能)
+    static SendKeyDelay := -1
+    static SendKeyDuration := -1
 
     ; IME 切替キーコード (環境別)
     static IME_KeyCodes := Map(
@@ -53,6 +56,7 @@ class CapsLockIMEAdapter {
     static OnExitFn := (funcObj) => OnExit(funcObj)
     static OutputDebugFn := (text) => OutputDebug(text)
     static GetTickCountFn := () => A_TickCount
+    static SetKeyDelayFn := (delay := -1, pressDuration := -1) => SetKeyDelay(delay, pressDuration)
 
     static Reset() {
         this.SendEventFn := (keys) => SendEvent(keys)
@@ -68,6 +72,7 @@ class CapsLockIMEAdapter {
         this.OnExitFn := (funcObj) => OnExit(funcObj)
         this.OutputDebugFn := (text) => OutputDebug(text)
         this.GetTickCountFn := () => A_TickCount
+        this.SetKeyDelayFn := (delay := -1, pressDuration := -1) => SetKeyDelay(delay, pressDuration)
     }
 }
 
@@ -84,6 +89,7 @@ class CapsLockIMEState {
     static IsPressed := false         ; キーリピート抑制フラグ
     static IsHeld := false
     static CapsLockState := false
+    static StateEpoch := 0            ; 世代トークン: 外部 I/O 中の再入割り込み (ABA) 検出用
 
     static CancelHoldTimer() {
         CapsLockIMEAdapter.SetTimerFn.Call(HoldTimerCallback, 0)
@@ -95,6 +101,16 @@ class CapsLockIMEState {
         this.TapTimer := 0
     }
 
+    static _StartOneShotTimer(propName, callback, delayMs, label) {
+        this.%propName% := callback
+        try {
+            CapsLockIMEAdapter.SetTimerFn.Call(callback, -delayMs)
+        } catch as err {
+            this.%propName% := 0
+            Log("Failed to start " label ": " err.Message " (A_LastError: " A_LastError ")", "WARN")
+        }
+    }
+
     static Reset() {
         this.LastPressTime := 0
         this.PressCount := 0
@@ -103,6 +119,7 @@ class CapsLockIMEState {
         this.HoldTimerFired := false
         this.IsPressed := false
         this.IsHeld := false
+        this.StateEpoch++
     }
 
     static UpdateCapsLockState() {
@@ -138,6 +155,32 @@ DetermineAction(pressCount, timeSinceLastPress, isHeld, config := "") {
 IsHoldDuration(pressDurationMs, config := "") {
     cfg := (config != "") ? config : CapsLockIMEConfig
     return pressDurationMs >= cfg.HoldThreshold
+}
+
+/**
+ * 純粋関数: 単押し確定までの残余待機時間 (ms) を算出
+ * @param {Integer} elapsedMs - 押下開始からの経過時間 (ms)
+ * @param {Object} config - 設定オブジェクト (省略時は CapsLockIMEConfig)
+ * @returns {Integer} 残余待機時間 (0 以上の整数 ms)
+ */
+CalcTapWaitMs(elapsedMs, config := "") {
+    cfg := (config != "") ? config : CapsLockIMEConfig
+    waitMs := cfg.DoubleTapTimeout - Max(0, elapsedMs)
+    return (waitMs <= 0) ? 0 : Integer(Ceil(waitMs))
+}
+
+/**
+ * SendEvent 無遅延設定を現スレッドへ適用
+ * @returns {Boolean} 適用成功時は true、失敗時は false
+ */
+ApplyFastKeyDelay() {
+    try {
+        CapsLockIMEAdapter.SetKeyDelayFn.Call(CapsLockIMEConfig.SendKeyDelay, CapsLockIMEConfig.SendKeyDuration)
+        return true
+    } catch as err {
+        Log("SetKeyDelay failed: " err.Message " (A_LastError: " A_LastError ")", "WARN")
+        return false
+    }
 }
 
 /**
@@ -215,6 +258,32 @@ DetectIME() {
 }
 
 /**
+ * SendEvent → SendInput フォールバック付きキー送信共通ヘルパー
+ * @param {String} keyCode - 送信する AHK キーシーケンス
+ * @param {String} fnName - ログ識別用呼び出し元関数名 ("SendIMEToggle" | "SendEscape")
+ * @param {String} desc - ログ用説明 ("IME toggle" | "Escape")
+ */
+SendKeyWithFallback(keyCode, fnName, desc) {
+    ApplyFastKeyDelay()
+
+    try {
+        CapsLockIMEAdapter.SendEventFn.Call(keyCode)
+        Log("SendEvent succeeded for " desc)
+        return
+    } catch as err {
+        Log(fnName " SendEvent failed, trying SendInput: " err.Message " (A_LastError: " A_LastError ")", "WARN")
+    }
+
+    try {
+        CapsLockIMEAdapter.SendInputFn.Call(keyCode)
+        Log("SendInput succeeded for " desc " (fallback)")
+        return
+    } catch as err {
+        Log(fnName " SendInput also failed: " err.Message " (A_LastError: " A_LastError ")", "ERROR")
+    }
+}
+
+/**
  * IME 切替キー送信
  * 検出された IME に応じた適切なキーコードを送る
  * 優先順位: SendEvent (UIPI 回避) → SendInput (フォールバック)
@@ -223,22 +292,7 @@ SendIMEToggle() {
     keyCode := CapsLockIMEConfig.IME_KeyCodes.Get(CapsLockIMEConfig.CurrentIME, CapsLockIMEConfig.IME_KeyCodes["Default"])
 
     Log("Sending IME toggle key: " keyCode " (IME: " CapsLockIMEConfig.CurrentIME ")")
-
-    try {
-        CapsLockIMEAdapter.SendEventFn.Call(keyCode)
-        Log("SendEvent succeeded for IME toggle")
-        return
-    } catch as err {
-        Log("SendEvent failed, trying SendInput: " err.Message " (A_LastError: " A_LastError ")", "WARN")
-    }
-
-    try {
-        CapsLockIMEAdapter.SendInputFn.Call(keyCode)
-        Log("SendInput succeeded for IME toggle (fallback)")
-        return
-    } catch as err {
-        Log("SendIMEToggle SendInput also failed: " err.Message " (A_LastError: " A_LastError ")", "ERROR")
-    }
+    SendKeyWithFallback(keyCode, "SendIMEToggle", "IME toggle")
 }
 
 /**
@@ -275,22 +329,7 @@ ToggleNativeCapsLock() {
  */
 SendEscape() {
     Log("Sending Escape (double tap)")
-
-    try {
-        CapsLockIMEAdapter.SendEventFn.Call("{Escape}")
-        Log("SendEvent Escape succeeded")
-        return
-    } catch as err {
-        Log("SendEvent Escape failed, trying SendInput: " err.Message " (A_LastError: " A_LastError ")", "WARN")
-    }
-
-    try {
-        CapsLockIMEAdapter.SendInputFn.Call("{Escape}")
-        Log("SendInput Escape succeeded (fallback)")
-        return
-    } catch as err {
-        Log("SendEscape SendInput also failed: " err.Message " (A_LastError: " A_LastError ")", "ERROR")
-    }
+    SendKeyWithFallback("{Escape}", "SendEscape", "Escape")
 }
 
 /**
@@ -300,32 +339,43 @@ CapsLockDownHandler(*) {
     if !CapsLockIMEState.IsEnabled
         return
 
-    ; 長押し中の OS キーリピートを無視 (ただし物理キー離上済みなら Up 欠落フェイルセーフで回復)
+    ; 長押し中の OS キーリピートを無視 (ただし物理キー離上済みなら Up 欠落フェイルセーフで完全リセット回復)
     if (CapsLockIMEState.IsPressed) {
         if (CapsLockIMEAdapter.GetKeyStateFn.Call("CapsLock", "P"))
             return
-        Log("Detected missed CapsLock Up event; recovering IsPressed state", "WARN")
-        CapsLockIMEState.IsPressed := false
+        Log("Detected missed CapsLock Up event; recovering state", "WARN")
+        CapsLockIMEState.Reset()
     }
     CapsLockIMEState.IsPressed := true
 
     currentTime := CapsLockIMEAdapter.GetTickCountFn.Call()
-    timeSinceLastPress := (CapsLockIMEState.LastPressTime > 0)
+    timeSinceLastPress := (CapsLockIMEState.PressCount > 0)
         ? (currentTime - CapsLockIMEState.LastPressTime)
         : (CapsLockIMEConfig.DoubleTapTimeout + 1)
+    if (timeSinceLastPress < 0)
+        timeSinceLastPress := CapsLockIMEConfig.DoubleTapTimeout + 1
 
     ; 二度押し判定窓を超えていれば未確定の単押しを完結させてからカウントリセット
     if (timeSinceLastPress > CapsLockIMEConfig.DoubleTapTimeout) {
         if (CapsLockIMEState.TapTimer) {
-            CapsLockIMEState.CancelTapTimer()
-            if (!CapsLockIMEState.IsHeld && CapsLockIMEState.PressCount == 1) {
+            shouldFlush := (!CapsLockIMEState.IsHeld && CapsLockIMEState.PressCount == 1)
+            CapsLockIMEState.Reset()
+            CapsLockIMEState.IsPressed := true
+            epochBeforeSend := CapsLockIMEState.StateEpoch
+            if (shouldFlush) {
                 Log("Flushing pending single tap before new press", "DEBUG")
                 SendIMEToggle()
             }
+            if (!CapsLockIMEState.IsEnabled || !CapsLockIMEState.IsPressed || CapsLockIMEState.StateEpoch != epochBeforeSend) {
+                Log("DownHandler aborted: state changed during pending tap flush", "DEBUG")
+                return
+            }
+        } else {
+            CapsLockIMEState.PressCount := 0
         }
-        CapsLockIMEState.PressCount := 0
     }
 
+    CapsLockIMEState.StateEpoch++
     CapsLockIMEState.PressCount++
     CapsLockIMEState.LastPressTime := currentTime
 
@@ -342,8 +392,7 @@ CapsLockDownHandler(*) {
 
     ; 長押し判定タイマー設定 (ワンショット: 負の値)
     CapsLockIMEState.CancelHoldTimer()
-    CapsLockIMEAdapter.SetTimerFn.Call(HoldTimerCallback, -CapsLockIMEConfig.HoldThreshold)
-    CapsLockIMEState.HoldTimer := HoldTimerCallback
+    CapsLockIMEState._StartOneShotTimer("HoldTimer", HoldTimerCallback, CapsLockIMEConfig.HoldThreshold, "HoldTimer")
 }
 
 /**
@@ -369,14 +418,28 @@ CapsLockUpHandler(*) {
 
     ; 単押し候補 (PressCount == 1): DoubleTapTimeout の残余時間待機後に単押し確定
     if (CapsLockIMEState.PressCount == 1) {
-        elapsed := CapsLockIMEAdapter.GetTickCountFn.Call() - CapsLockIMEState.LastPressTime
-        waitMs := CapsLockIMEConfig.DoubleTapTimeout - elapsed
-        if (waitMs < 1)
-            waitMs := 1
+        elapsed := Max(0, CapsLockIMEAdapter.GetTickCountFn.Call() - CapsLockIMEState.LastPressTime)
+        waitMs := CalcTapWaitMs(elapsed, CapsLockIMEConfig)
+        if (waitMs <= 0) {
+            Log("CapsLockUpHandler: elapsed=" elapsed "ms waitMs=" waitMs "ms path=ImmediateConfirm", "DEBUG")
+            ConfirmSingleTap("UpImmediate")
+            return
+        }
+        Log("CapsLockUpHandler: elapsed=" elapsed "ms waitMs=" waitMs "ms path=TimerWait", "DEBUG")
         CapsLockIMEState.CancelTapTimer()
-        CapsLockIMEAdapter.SetTimerFn.Call(TapTimerCallback, -waitMs)
-        CapsLockIMEState.TapTimer := TapTimerCallback
+        CapsLockIMEState._StartOneShotTimer("TapTimer", TapTimerCallback, waitMs, "TapTimer")
     }
+}
+
+/**
+ * 単押し確定処理 (先リセット方式)
+ * 外部 I/O 実行前に状態をリセットし、送信中の割り込みによる誤爆・状態破壊を防ぐ
+ * @param {String} reason - 確定経路識別子 ("UpImmediate" | "TapTimer" 等)
+ */
+ConfirmSingleTap(reason) {
+    Log("ConfirmSingleTap (" reason ") -> Reset state then IME toggle", "DEBUG")
+    CapsLockIMEState.Reset()
+    SendIMEToggle()
 }
 
 /**
@@ -406,12 +469,11 @@ TapTimerCallback() {
         Log("TapTimerCallback ignored (cancelled or key currently pressed)", "DEBUG")
         return
     }
-    CapsLockIMEState.TapTimer := 0
-    elapsed := CapsLockIMEAdapter.GetTickCountFn.Call() - CapsLockIMEState.LastPressTime
+    elapsed := Max(0, CapsLockIMEAdapter.GetTickCountFn.Call() - CapsLockIMEState.LastPressTime)
     action := DetermineAction(CapsLockIMEState.PressCount, elapsed, CapsLockIMEState.IsHeld, CapsLockIMEConfig)
     if (action = "Toggle") {
-        Log("Single tap confirmed -> IME toggle")
-        SendIMEToggle()
+        ConfirmSingleTap("TapTimer")
+        return
     }
     CapsLockIMEState.Reset()
 }
@@ -423,6 +485,7 @@ Init() {
     Log("=== CapsLockIME Starting ===")
     Log("AHK Version: " A_AhkVersion)
     Log("OS: " A_OSVersion)
+    keyDelayApplied := ApplyFastKeyDelay()
 
     ; IME 検出
     DetectIME()
@@ -436,7 +499,11 @@ Init() {
         Log("Hotkeys registered: $CapsLock, $CapsLock Up")
     } catch as err {
         if (downRegistered) {
-            try CapsLockIMEAdapter.HotkeyFn.Call("$CapsLock", CapsLockDownHandler, "Off")
+            try {
+                CapsLockIMEAdapter.HotkeyFn.Call("$CapsLock", CapsLockDownHandler, "Off")
+            } catch as rollbackErr {
+                Log("Hotkey rollback failed: " rollbackErr.Message, "WARN")
+            }
         }
         Log("Hotkey registration failed: " err.Message, "ERROR")
         throw
@@ -449,6 +516,7 @@ Init() {
     CapsLockIMEState.UpdateCapsLockState()
     CapsLockIMEState.IsEnabled := true
 
+    Log("Config: DoubleTapTimeout=" CapsLockIMEConfig.DoubleTapTimeout "ms HoldThreshold=" CapsLockIMEConfig.HoldThreshold "ms SendKeyDelay=" CapsLockIMEConfig.SendKeyDelay " SendKeyDuration=" CapsLockIMEConfig.SendKeyDuration " KeyDelayApplied=" (keyDelayApplied ? "true" : "false"))
     Log("=== CapsLockIME Initialized ===")
 }
 
@@ -460,8 +528,16 @@ Cleanup(*) {
 
     CapsLockIMEState.IsEnabled := false
 
-    try CapsLockIMEAdapter.HotkeyFn.Call("$CapsLock", CapsLockDownHandler, "Off")
-    try CapsLockIMEAdapter.HotkeyFn.Call("$CapsLock Up", CapsLockUpHandler, "Off")
+    try {
+        CapsLockIMEAdapter.HotkeyFn.Call("$CapsLock", CapsLockDownHandler, "Off")
+    } catch as err {
+        Log("Failed to disable $CapsLock hotkey during cleanup: " err.Message, "WARN")
+    }
+    try {
+        CapsLockIMEAdapter.HotkeyFn.Call("$CapsLock Up", CapsLockUpHandler, "Off")
+    } catch as err {
+        Log("Failed to disable $CapsLock Up hotkey during cleanup: " err.Message, "WARN")
+    }
 
     CapsLockIMEState.Reset()
 

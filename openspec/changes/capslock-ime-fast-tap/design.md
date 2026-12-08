@@ -54,7 +54,7 @@
       SendIMEToggle()
   }
   ```
-  - `CapsLockDownHandler` の判定窓超過遅延フラッシュ経路（`timeSinceLastPress > DoubleTapTimeout` かつ `TapTimer` 稼働中）も同様に、先に `CapsLockIMEState.CancelTapTimer()`（フック停止含む）・`shouldFlush := (!IsHeld && PressCount == 1)` 退避・`PressCount := 0`・`LastPressTime := 0` を行ったうえで `if (shouldFlush) SendIMEToggle()` を実行し、その後に新規押下状態（`PressCount := 1`, `LastPressTime := currentTime`, `HoldTimer`）を確立する。
+  - `CapsLockDownHandler` の判定窓超過遅延フラッシュ経路（`timeSinceLastPress > DoubleTapTimeout` かつ `TapTimer` 稼働中）も同様に、先に `CapsLockIMEState.CancelTapTimer()`（フック停止含む）・`shouldFlush := (!IsHeld && PressCount == 1)` 退避・`PressCount := 0`・`LastPressTime := 0` を行ったうえで `if (shouldFlush) SendIMEToggle()` を実行し、送信直後に `if (!CapsLockIMEState.IsPressed) return` ガード（`[HOLD-01]` 対応：送信中に物理離上が割り込んでいた場合は新規押下状態と `HoldTimer` を後からセットせず安全終了する）を通過した場合のみ新規押下状態（`PressCount := 1`, `LastPressTime := currentTime`, `HoldTimer`）を確立する。
 - **理由**: AHK v2 は疑似マルチスレッド（割り込み型）であるため、`SendIMEToggle()` がフォアグラウンドアプリや IME の応答待ちで数秒ブロックしている間に次の `CapsLock` ホットキーが割り込むと、送信後リセット方式では `PressCount == 1` 残存による Escape 誤爆や、復帰時の `Reset()` による新規 `HoldTimer` 破壊が発生する。先に状態をクリーンにしてから外部 I/O を呼ぶことで、二度押し経路（`Reset()` → `SendEscape()`）と同一の割り込み安全性を担保する。
 
 ### 4. 非破壊他キー監視フック（`InputHook("V L0 I1")`）と統一 I/F 契約

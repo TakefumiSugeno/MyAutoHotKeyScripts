@@ -112,3 +112,123 @@
 - **保留指摘（申し送り）**: [HOLD-01]
 - **解消済み保留タグ**: なし
 - **次のアクション**: Gate 1（`verify-gate.ps1 -Gate propose`）確認後、Apply フェーズへ進む
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 1 Cycle 1 (pg-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 1 (1.2) 実装レビュー
+- **ロール**: pg-reviewer
+- **レビュアー**: pg-reviewer
+- **サイクル**: 1
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2. 暗黙の仮定・例外握りつぶしの告発, §3. コード削減と簡素化リファクタ案)
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`
+
+## 1. 指摘サマリ（Group 1 Cycle 1 / pg-reviewer）
+
+1. **[Major] `CapsLockDownHandler` 窓超過フラッシュ経路の `Up → Down` 再押下割り込みによる状態破壊**: `if (!CapsLockIMEState.IsPressed)` のみでは送信中の `Up → Down` 再入（ABA 問題）を防げない。完全リセット＋世代トークン/状態チェック強化が必要。
+2. **[Minor] `A_TickCount` ラップアラウンド（負の経過時間）の非対称性**: `CapsLockDownHandler` / `TapTimerCallback` にも負値ガードが必要。
+3. **[Minor] `SetTimerFn` 呼出と `TapTimer`/`HoldTimer` 代入順序・例外保護**: 先代入＋`try/catch` 保護へ改善。
+4. **[Minor] `Cleanup()` の無言例外握りつぶし**: `catch as err` で `WARN` ログ出力を追加。
+5. **[Minor] コード重複・冗長再代入の簡素化**: `SendIMEToggle`/`SendEscape` を `SendKeyWithFallback` へ統合（約 48% 削減）、`CalcTapWaitMs` 簡素化、`CapsLockDownHandler` 二重ゼロ代入整理、`TapTimerCallback` 重複ログ整理。
+
+## 2. 判定（Group 1 Cycle 1 / pg-reviewer）
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 指摘 1〜5 を反映して Cycle 2 再レビューを実施
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 1 Cycle 1 (qa-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 1 (1.1 テスト / 1.2 実装 Adversarial QA + テストレビュー)
+- **ロール**: qa-reviewer
+- **レビュアー**: qa-reviewer
+- **サイクル**: 1
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§1), openspec/templates/checklist_apply_test.md
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`, `Tests/lib/Mocks.ahk`, `Tests/unit/CapsLockIMETests.ahk`, `Tests/integration/CapsLockIMEIntegrationTests.ahk`, `Tests/integration/CapsLockIMELifecycleTests.ahk`
+
+## 1. Adversarial QA 実行結果要約
+
+- **破壊テスト**: `Tests\_tmp_adversarial_g1.ahk`（実行後削除済み）
+- **判定**: バグ検出（Red / Total=10, Passed=5, Failed=5, `EXIT_CODE=1`）
+- **検出バグ**: `ATK-01`/`ATK-02`（窓超過フラッシュ ABA 再入）、`ATK-03`（長押し後 `Up` 欠落回復の `IsHeld` 未リセット）、`ATK-04`（`Tick==0` センチネル衝突）、`ATK-06`（`CalcTapWaitMs(199.6)` の Float 返却による `SetTimer` 無発火）
+
+## 2. 指摘サマリ（Group 1 Cycle 1 / qa-reviewer）
+
+1. **[Major] `CapsLockDownHandler` 窓超過フラッシュ経路の ABA 再入による状態破壊・誤爆（`ATK-01`, `ATK-02`）**: 世代トークン（`StateEpoch`）等で ABA 再入を完全防御すること。
+2. **[Major] `CalcTapWaitMs` の Float 返却による JSDoc 契約違反と実 `SetTimer` 無発火（`ATK-06`）**: `waitMs > 0` 時に `Ceil(waitMs)`（整数 ms）を返すこと。
+3. **[Major] テストの順序検証・カスタム設定検証・完了検証不足**: `LC_SC13_01`（厳密回数・`SetKeyDelay`→`SendEvent` 順序・カスタム設定反映）、`LC_SC13_02`（ログ詳細）、`IT_SC21`（2回目離上後リセット）、`IT_SC16_01`（1ms 待機後 `TapTimerCallback` 完了）を補強すること。
+4. **[Major] `Missed CapsLock Up` 回復時の `IsHeld` / `HoldTimerFired` 未リセット（`ATK-03`）**: 回復時に `CapsLockIMEState.Reset()` 相当の状態整合を行うこと。
+5. **[Minor] `LastPressTime == 0` センチネル衝突（`ATK-04`）**: `PressCount > 0` 判定等により `Tick == 0` 衝突を解消すること。
+
+## 3. 判定（Group 1 Cycle 1 / qa-reviewer）
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 指摘 1〜5 を反映して Cycle 2 再レビューを実施
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 1 Cycle 2 (pg-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 1 (1.2) 実装レビュー（差分再レビュー）
+- **ロール**: pg-reviewer
+- **レビュアー**: pg-reviewer
+- **サイクル**: 2
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2. 暗黙の仮定・手抜き実装の告発, §3. 30%コード削減・過剰抽象化の告発)
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`
+
+## 1. 指摘サマリ（Group 1 Cycle 2 / pg-reviewer）
+
+なし（Cycle 1 の指摘 1〜5 がすべて修正され、新たな暗黙の仮定・例外握りつぶし・冗長実装・過剰抽象化なしを確認済み）
+
+## 2. 判定（Group 1 Cycle 2 / pg-reviewer）
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: [HOLD-01]
+- **次のアクション**: Gate 2 通過後、Group 1 コミットおよび Group 2 へ進む
+
+---
+
+# レビュー記録: capslock-ime-fast-tap / apply / Group 1 Cycle 2 (qa-reviewer)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply
+- **タスク**: Group 1（Cycle 1 指摘 1〜5 修正後の差分再レビュー・Adversarial QA 再実行）
+- **ロール**: qa-reviewer
+- **レビュアー**: qa-reviewer
+- **サイクル**: 2
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§1), openspec/templates/checklist_apply_test.md
+- **対象成果物**: `Scripts/utils/CapsLockIME.ahk`, `Tests/lib/Mocks.ahk`, `Tests/unit/CapsLockIMETests.ahk`, `Tests/integration/CapsLockIMEIntegrationTests.ahk`, `Tests/integration/CapsLockIMELifecycleTests.ahk`
+
+## 1. Adversarial QA 実行結果要約（Cycle 2）
+
+- **破壊テスト**: `Tests\_tmp_adversarial_g1_c2.ahk`（実行後削除済み）
+- **判定**: 堅牢性確認（Green / Total=12, Passed=12, Failed=0, `ADV_EXIT_CODE=0`）
+- **既存＋補強テスト**: `Total: 68 / Passed: 68 / Failed: 0 / Skipped: 0`（`#Warn All` 警告ゼロ）
+
+## 2. 指摘サマリ（Group 1 Cycle 2 / qa-reviewer）
+
+なし（Cycle 1 指摘 1〜5 すべて解消、新規追加 `ATK-08`〜`ATK-10` 含む全 12 件堅牢性確認済み）
+
+## 3. 判定（Group 1 Cycle 2 / qa-reviewer）
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: [HOLD-01]
+- **次のアクション**: Gate 2 通過後、Group 1 コミットおよび Group 2 へ進む

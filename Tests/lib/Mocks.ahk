@@ -7,6 +7,8 @@
 class CapsLockMocks {
     static SentKeys := []
     static CapsLockSetCalls := []
+    static KeyDelayCalls := []
+    static CallOrder := []
     static RegisteredHotkeys := Map()
     static Timers := Map()
     static OnExitCallbacks := []
@@ -23,6 +25,8 @@ class CapsLockMocks {
     static FailSend := false
     static FailRegRead := false
     static FailHotkeyName := ""
+    static ThrowOnSetKeyDelay := false
+    static OnSendEvent := ""
 
     static Install() {
         this.Reset()
@@ -39,6 +43,8 @@ class CapsLockMocks {
         CapsLockIMEAdapter.OnExitFn := ObjBindMethod(this, "_OnExit")
         CapsLockIMEAdapter.OutputDebugFn := ObjBindMethod(this, "_OutputDebug")
         CapsLockIMEAdapter.GetTickCountFn := ObjBindMethod(this, "_GetTickCount")
+        if (CapsLockIMEAdapter.HasOwnProp("SetKeyDelayFn"))
+            CapsLockIMEAdapter.SetKeyDelayFn := ObjBindMethod(this, "_SetKeyDelay")
     }
 
     static Uninstall() {
@@ -48,6 +54,8 @@ class CapsLockMocks {
     static Reset() {
         this.SentKeys := []
         this.CapsLockSetCalls := []
+        this.KeyDelayCalls := []
+        this.CallOrder := []
         this.RegisteredHotkeys := Map()
         this.Timers := Map()
         this.OnExitCallbacks := []
@@ -64,12 +72,20 @@ class CapsLockMocks {
         this.FailSend := false
         this.FailRegRead := false
         this.FailHotkeyName := ""
+        this.ThrowOnSetKeyDelay := false
+        this.OnSendEvent := ""
     }
 
     static _SendEvent(keys) {
         if (this.FailSendEvent)
             throw Error("Mock SendEvent failed")
         this.SentKeys.Push({Func: "SendEvent", Keys: keys})
+        this.CallOrder.Push("SendEvent:" keys)
+        if (this.OnSendEvent != "") {
+            cb := this.OnSendEvent
+            this.OnSendEvent := ""
+            cb.Call(keys)
+        }
     }
 
     static _SendInput(keys) {
@@ -141,6 +157,13 @@ class CapsLockMocks {
 
     static _GetTickCount() {
         return this.MockTick
+    }
+
+    static _SetKeyDelay(delay := -1, pressDuration := -1) {
+        if (this.ThrowOnSetKeyDelay)
+            throw Error("Mock SetKeyDelay failed")
+        this.KeyDelayCalls.Push({Delay: delay, PressDuration: pressDuration})
+        this.CallOrder.Push("SetKeyDelay:" delay ":" pressDuration)
     }
 
     static HasLogContaining(needle) {

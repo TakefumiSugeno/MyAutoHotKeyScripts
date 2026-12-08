@@ -7,6 +7,8 @@
 class CapsLockIMELifecycleTests {
     static Tests := [
         "IT_SC13_Init_RegistersHotkeysAndOnExit",
+        "LC_SC13_01_InitAndSendPaths_CallSetKeyDelayMinusOne",
+        "LC_SC13_02_SetKeyDelayFailure_LogsWarnAndContinues",
         "IT_SC14_Cleanup_DisablesHotkeysAndResetsState",
         "IT_SC15_Init_CohabitOverwritesWithOnOption",
         "IT_LIFE_01_Init_SecondHotkeyFails_RollsBackFirst"
@@ -35,6 +37,82 @@ class CapsLockIMELifecycleTests {
         Assert.Equal("On", CapsLockMocks.RegisteredHotkeys["$CapsLock"].Options)
         Assert.Equal("On", CapsLockMocks.RegisteredHotkeys["$CapsLock Up"].Options)
         Assert.Equal(1, CapsLockMocks.OnExitCallbacks.Length)
+    }
+
+    LC_SC13_01_InitAndSendPaths_CallSetKeyDelayMinusOne() {
+        Init()
+        Assert.True(CapsLockIMEState.IsEnabled)
+        Assert.Equal(1, CapsLockMocks.KeyDelayCalls.Length, "Init() must call SetKeyDelay(-1, -1) exactly once")
+        Assert.Equal(-1, CapsLockMocks.KeyDelayCalls[1].Delay)
+        Assert.Equal(-1, CapsLockMocks.KeyDelayCalls[1].PressDuration)
+        Assert.True(CapsLockMocks.HasLogContaining("KeyDelayApplied=true"))
+
+        CapsLockMocks.KeyDelayCalls := []
+        CapsLockMocks.CallOrder := []
+        SendIMEToggle()
+        Assert.Equal(1, CapsLockMocks.KeyDelayCalls.Length, "SendIMEToggle() must call SetKeyDelay(-1, -1)")
+        Assert.Equal(-1, CapsLockMocks.KeyDelayCalls[1].Delay)
+        Assert.Equal(-1, CapsLockMocks.KeyDelayCalls[1].PressDuration)
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.Equal(2, CapsLockMocks.CallOrder.Length)
+        Assert.Equal("SetKeyDelay:-1:-1", CapsLockMocks.CallOrder[1])
+        Assert.Equal("SendEvent:{vkF3sc029}", CapsLockMocks.CallOrder[2])
+
+        CapsLockMocks.KeyDelayCalls := []
+        CapsLockMocks.CallOrder := []
+        SendEscape()
+        Assert.Equal(1, CapsLockMocks.KeyDelayCalls.Length, "SendEscape() must call SetKeyDelay(-1, -1)")
+        Assert.Equal(-1, CapsLockMocks.KeyDelayCalls[1].Delay)
+        Assert.Equal(-1, CapsLockMocks.KeyDelayCalls[1].PressDuration)
+        Assert.Equal(2, CapsLockMocks.SentKeys.Length)
+        Assert.Equal(2, CapsLockMocks.CallOrder.Length)
+        Assert.Equal("SetKeyDelay:-1:-1", CapsLockMocks.CallOrder[1])
+        Assert.Equal("SendEvent:{Escape}", CapsLockMocks.CallOrder[2])
+
+        ; カスタム SendKeyDelay / SendKeyDuration の反映検証
+        origDelay := CapsLockIMEConfig.SendKeyDelay
+        origDuration := CapsLockIMEConfig.SendKeyDuration
+        CapsLockIMEConfig.SendKeyDelay := 5
+        CapsLockIMEConfig.SendKeyDuration := 2
+        try {
+            CapsLockMocks.KeyDelayCalls := []
+            CapsLockMocks.CallOrder := []
+            SendIMEToggle()
+            Assert.Equal(1, CapsLockMocks.KeyDelayCalls.Length)
+            Assert.Equal(5, CapsLockMocks.KeyDelayCalls[1].Delay)
+            Assert.Equal(2, CapsLockMocks.KeyDelayCalls[1].PressDuration)
+            Assert.Equal(2, CapsLockMocks.CallOrder.Length)
+            Assert.Equal("SetKeyDelay:5:2", CapsLockMocks.CallOrder[1])
+            Assert.Equal("SendEvent:{vkF3sc029}", CapsLockMocks.CallOrder[2])
+        } finally {
+            CapsLockIMEConfig.SendKeyDelay := origDelay
+            CapsLockIMEConfig.SendKeyDuration := origDuration
+        }
+    }
+
+    LC_SC13_02_SetKeyDelayFailure_LogsWarnAndContinues() {
+        CapsLockMocks.ThrowOnSetKeyDelay := true
+
+        Assert.NotThrows(() => Init())
+        Assert.True(CapsLockIMEState.IsEnabled)
+        Assert.True(CapsLockMocks.HasLogContaining("[WARN]"))
+        Assert.True(CapsLockMocks.HasLogContaining("SetKeyDelay failed"))
+        Assert.True(CapsLockMocks.HasLogContaining("A_LastError"))
+        Assert.True(CapsLockMocks.HasLogContaining("KeyDelayApplied=false"))
+
+        CapsLockMocks.Logs := []
+        Assert.NotThrows(() => SendIMEToggle())
+        Assert.Equal(1, CapsLockMocks.SentKeys.Length)
+        Assert.True(CapsLockMocks.HasLogContaining("[WARN]"))
+        Assert.True(CapsLockMocks.HasLogContaining("SetKeyDelay failed"))
+        Assert.True(CapsLockMocks.HasLogContaining("A_LastError"))
+
+        CapsLockMocks.Logs := []
+        Assert.NotThrows(() => SendEscape())
+        Assert.Equal(2, CapsLockMocks.SentKeys.Length)
+        Assert.True(CapsLockMocks.HasLogContaining("[WARN]"))
+        Assert.True(CapsLockMocks.HasLogContaining("SetKeyDelay failed"))
+        Assert.True(CapsLockMocks.HasLogContaining("A_LastError"))
     }
 
     IT_SC14_Cleanup_DisablesHotkeysAndResetsState() {
