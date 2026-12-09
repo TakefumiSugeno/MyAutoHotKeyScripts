@@ -37,7 +37,20 @@ class CapsLockIMEUnitTests {
         "UT_BOUND_03_HoldDuration_501ms_True",
         "UT_BOUND_04_DoubleTap_299ms_Escape",
         "UT_BOUND_05_DoubleTap_300ms_Escape",
-        "UT_BOUND_06_DoubleTap_301ms_Toggle"
+        "UT_BOUND_06_DoubleTap_301ms_Toggle",
+        "UT_BOUND_07_DefaultDoubleTap_199ms_Escape",
+        "UT_BOUND_08_DefaultDoubleTap_200ms_Escape",
+        "UT_BOUND_09_DefaultDoubleTap_201ms_Toggle",
+        "UT_WAIT_01_CalcTapWaitMs_NegativeClampedTo200",
+        "UT_WAIT_02_CalcTapWaitMs_ZeroElapsedReturns200",
+        "UT_WAIT_03_CalcTapWaitMs_199msReturns1",
+        "UT_WAIT_04_CalcTapWaitMs_200msReturns0",
+        "UT_WAIT_05_CalcTapWaitMs_201msReturns0",
+        "UT_WAIT_06_CalcTapWaitMs_FloatRoundedUpToInteger",
+        "UT_VK_01_IsIgnoredFlushVk_CapsLockReturnsTrue",
+        "UT_VK_02_IsIgnoredFlushVk_AllModifierKeysReturnTrue",
+        "UT_VK_03_IsIgnoredFlushVk_NormalKeysReturnFalse",
+        "UT_VK_04_IsIgnoredFlushVk_InvalidAndBoundaryValuesReturnFalse"
     ]
 
     SetUp() {
@@ -73,6 +86,7 @@ class CapsLockIMEUnitTests {
         CapsLockIMEState.PressCount := 2
         CapsLockIMEState.HoldTimer := HoldTimerCallback
         CapsLockIMEState.TapTimer := TapTimerCallback
+        CapsLockIMEState.TapFlushHook := {Id: 1, InProgress: true, EndReason: ""}
         CapsLockIMEState.HoldTimerFired := true
         CapsLockIMEState.IsPressed := true
         CapsLockIMEState.IsHeld := true
@@ -83,6 +97,7 @@ class CapsLockIMEUnitTests {
         Assert.Equal(0, CapsLockIMEState.PressCount)
         Assert.Equal(0, CapsLockIMEState.HoldTimer)
         Assert.Equal(0, CapsLockIMEState.TapTimer)
+        Assert.Equal(0, CapsLockIMEState.TapFlushHook)
         Assert.False(CapsLockIMEState.HoldTimerFired)
         Assert.False(CapsLockIMEState.IsPressed)
         Assert.False(CapsLockIMEState.IsHeld)
@@ -268,14 +283,88 @@ class CapsLockIMEUnitTests {
     }
 
     UT_BOUND_04_DoubleTap_299ms_Escape() {
-        Assert.Equal("Escape", DetermineAction(2, 299, false, CapsLockIMEConfig))
+        customCfg := {DoubleTapTimeout: 300}
+        Assert.Equal("Escape", DetermineAction(2, 299, false, customCfg))
     }
 
     UT_BOUND_05_DoubleTap_300ms_Escape() {
-        Assert.Equal("Escape", DetermineAction(2, 300, false, CapsLockIMEConfig))
+        customCfg := {DoubleTapTimeout: 300}
+        Assert.Equal("Escape", DetermineAction(2, 300, false, customCfg))
     }
 
     UT_BOUND_06_DoubleTap_301ms_Toggle() {
-        Assert.Equal("Toggle", DetermineAction(2, 301, false, CapsLockIMEConfig))
+        customCfg := {DoubleTapTimeout: 300}
+        Assert.Equal("Toggle", DetermineAction(2, 301, false, customCfg))
+    }
+
+    UT_BOUND_07_DefaultDoubleTap_199ms_Escape() {
+        Assert.Equal(200, CapsLockIMEConfig.DoubleTapTimeout)
+        Assert.Equal("Escape", DetermineAction(2, 199, false))
+    }
+
+    UT_BOUND_08_DefaultDoubleTap_200ms_Escape() {
+        Assert.Equal(200, CapsLockIMEConfig.DoubleTapTimeout)
+        Assert.Equal("Escape", DetermineAction(2, 200, false))
+    }
+
+    UT_BOUND_09_DefaultDoubleTap_201ms_Toggle() {
+        Assert.Equal(200, CapsLockIMEConfig.DoubleTapTimeout)
+        Assert.Equal("Toggle", DetermineAction(2, 201, false))
+    }
+
+    UT_WAIT_01_CalcTapWaitMs_NegativeClampedTo200() {
+        Assert.Equal(200, CalcTapWaitMs(-1))
+    }
+
+    UT_WAIT_02_CalcTapWaitMs_ZeroElapsedReturns200() {
+        Assert.Equal(200, CalcTapWaitMs(0))
+        Assert.Equal(250, CalcTapWaitMs(50, {DoubleTapTimeout: 300}))
+    }
+
+    UT_WAIT_03_CalcTapWaitMs_199msReturns1() {
+        Assert.Equal(1, CalcTapWaitMs(199))
+    }
+
+    UT_WAIT_04_CalcTapWaitMs_200msReturns0() {
+        Assert.Equal(0, CalcTapWaitMs(200))
+    }
+
+    UT_WAIT_05_CalcTapWaitMs_201msReturns0() {
+        Assert.Equal(0, CalcTapWaitMs(201))
+    }
+
+    UT_WAIT_06_CalcTapWaitMs_FloatRoundedUpToInteger() {
+        waitMs := CalcTapWaitMs(199.6)
+        Assert.True(IsInteger(waitMs), "CalcTapWaitMs must return an Integer")
+        Assert.Equal(1, waitMs)
+    }
+
+    UT_VK_01_IsIgnoredFlushVk_CapsLockReturnsTrue() {
+        Assert.Equal(true, IsIgnoredFlushVk(0x14), "CapsLock (0x14) must be ignored")
+    }
+
+    UT_VK_02_IsIgnoredFlushVk_AllModifierKeysReturnTrue() {
+        modifierVks := [0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C]
+        for vk in modifierVks {
+            Assert.Equal(true, IsIgnoredFlushVk(vk), Format("Modifier VK 0x{:02X} must be ignored", vk))
+        }
+    }
+
+    UT_VK_03_IsIgnoredFlushVk_NormalKeysReturnFalse() {
+        normalVks := [0x41, 0x20, 0x0D, 0x08, 0x1B]
+        for vk in normalVks {
+            Assert.Equal(false, IsIgnoredFlushVk(vk), Format("Normal VK 0x{:02X} must not be ignored", vk))
+        }
+    }
+
+    UT_VK_04_IsIgnoredFlushVk_InvalidAndBoundaryValuesReturnFalse() {
+        boundaryVks := [0, 0x0F, 0x13, 0x15, 0x5A, 0x5D, 0x9F, 0xA6]
+        for vk in boundaryVks {
+            Assert.Equal(false, IsIgnoredFlushVk(vk), Format("Boundary VK 0x{:02X} must return false", vk))
+        }
+        invalidVks := ["", "0x14", "A", 1.5, {}]
+        for val in invalidVks {
+            Assert.Equal(false, IsIgnoredFlushVk(val), "Non-integer VK must safely return false")
+        }
     }
 }

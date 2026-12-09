@@ -7,6 +7,10 @@
 class CapsLockMocks {
     static SentKeys := []
     static CapsLockSetCalls := []
+    static KeyDelayCalls := []
+    static CreatedHooks := []
+    static StoppedHooks := []
+    static CallOrder := []
     static RegisteredHotkeys := Map()
     static Timers := Map()
     static OnExitCallbacks := []
@@ -17,12 +21,19 @@ class CapsLockMocks {
     static MockCapsLockToggleState := false
     static MockPhysicalCapsLockDown := false
     static MockTick := 1000
+    static NextHookId := 1
     static FailSendEvent := false
     static FailSendInput := false
     static FailSetCapsLockState := false
     static FailSend := false
     static FailRegRead := false
     static FailHotkeyName := ""
+    static ThrowOnSetKeyDelay := false
+    static ThrowOnCreateHook := false
+    static ThrowOnStopHook := false
+    static ThrowOnCancelTimer := false
+    static OnSendEvent := ""
+    static OnCreateHook := ""
 
     static Install() {
         this.Reset()
@@ -39,6 +50,12 @@ class CapsLockMocks {
         CapsLockIMEAdapter.OnExitFn := ObjBindMethod(this, "_OnExit")
         CapsLockIMEAdapter.OutputDebugFn := ObjBindMethod(this, "_OutputDebug")
         CapsLockIMEAdapter.GetTickCountFn := ObjBindMethod(this, "_GetTickCount")
+        if (CapsLockIMEAdapter.HasOwnProp("SetKeyDelayFn"))
+            CapsLockIMEAdapter.SetKeyDelayFn := ObjBindMethod(this, "_SetKeyDelay")
+        if (CapsLockIMEAdapter.HasOwnProp("CreateTapFlushHookFn"))
+            CapsLockIMEAdapter.CreateTapFlushHookFn := ObjBindMethod(this, "_CreateTapFlushHook")
+        if (CapsLockIMEAdapter.HasOwnProp("StopTapFlushHookFn"))
+            CapsLockIMEAdapter.StopTapFlushHookFn := ObjBindMethod(this, "_StopTapFlushHook")
     }
 
     static Uninstall() {
@@ -48,6 +65,10 @@ class CapsLockMocks {
     static Reset() {
         this.SentKeys := []
         this.CapsLockSetCalls := []
+        this.KeyDelayCalls := []
+        this.CreatedHooks := []
+        this.StoppedHooks := []
+        this.CallOrder := []
         this.RegisteredHotkeys := Map()
         this.Timers := Map()
         this.OnExitCallbacks := []
@@ -58,18 +79,31 @@ class CapsLockMocks {
         this.MockCapsLockToggleState := false
         this.MockPhysicalCapsLockDown := false
         this.MockTick := 1000
+        this.NextHookId := 1
         this.FailSendEvent := false
         this.FailSendInput := false
         this.FailSetCapsLockState := false
         this.FailSend := false
         this.FailRegRead := false
         this.FailHotkeyName := ""
+        this.ThrowOnSetKeyDelay := false
+        this.ThrowOnCreateHook := false
+        this.ThrowOnStopHook := false
+        this.ThrowOnCancelTimer := false
+        this.OnSendEvent := ""
+        this.OnCreateHook := ""
     }
 
     static _SendEvent(keys) {
         if (this.FailSendEvent)
             throw Error("Mock SendEvent failed")
         this.SentKeys.Push({Func: "SendEvent", Keys: keys})
+        this.CallOrder.Push("SendEvent:" keys)
+        if (this.OnSendEvent != "") {
+            cb := this.OnSendEvent
+            this.OnSendEvent := ""
+            cb.Call(keys)
+        }
     }
 
     static _SendInput(keys) {
@@ -124,6 +158,8 @@ class CapsLockMocks {
 
     static _SetTimer(funcObj, period) {
         if (period == 0) {
+            if (this.ThrowOnCancelTimer)
+                throw Error("Mock CancelTimer failed")
             if (this.Timers.Has(funcObj))
                 this.Timers.Delete(funcObj)
         } else {
@@ -143,9 +179,44 @@ class CapsLockMocks {
         return this.MockTick
     }
 
+    static _SetKeyDelay(delay := -1, pressDuration := -1) {
+        if (this.ThrowOnSetKeyDelay)
+            throw Error("Mock SetKeyDelay failed")
+        this.KeyDelayCalls.Push({Delay: delay, PressDuration: pressDuration})
+        this.CallOrder.Push("SetKeyDelay:" delay ":" pressDuration)
+    }
+
+    static _CreateTapFlushHook(onKeyDown) {
+        if (this.ThrowOnCreateHook)
+            throw Error("Mock CreateTapFlushHook failed")
+        hookObj := {
+            Id: this.NextHookId++,
+            OnKeyDown: onKeyDown,
+            InProgress: true,
+            EndReason: ""
+        }
+        this.CreatedHooks.Push(hookObj)
+        if (this.OnCreateHook != "") {
+            cb := this.OnCreateHook
+            this.OnCreateHook := ""
+            cb.Call(hookObj)
+        }
+        return hookObj
+    }
+
+    static _StopTapFlushHook(hookObj) {
+        if (this.ThrowOnStopHook)
+            throw Error("Mock StopTapFlushHook failed")
+        if (IsObject(hookObj)) {
+            hookObj.InProgress := false
+            hookObj.EndReason := "Stopped"
+        }
+        this.StoppedHooks.Push(hookObj)
+    }
+
     static HasLogContaining(needle) {
-        for line in this.Logs {
-            if (InStr(line, needle))
+        for logLine in this.Logs {
+            if (InStr(logLine, needle))
                 return true
         }
         return false
